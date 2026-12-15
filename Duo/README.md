@@ -1,6 +1,15 @@
-# 仙剑三 · 双屏 / RP Duo Lite Plus 测试版 05
+# 仙剑三 · 双屏 / RP Duo Lite Plus 测试版 06
 
-基于 [Pal3.Unity v0.88](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.88) 的 Android ARM64 本地适配。独立应用 ID 为 `org.rpduo.pal3x`。原工程源码保留在上一层目录。本目录是额外的构建入口，直接使用 Unity 打开上层工程将只构建原始复刻版。
+基于 [Pal3.Unity v0.88](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.88) 的 Android ARM64 本地适配。独立应用 ID 为 `org.rpduo.pal3x`。上层 Unity 工程同步了显示文案修改。双屏功能通过本目录的构建入口打包。
+
+本版从运行信息和简繁体彩蛋对话中移除了加群及关注邀请，启动页保留复刻版作者署名。在「游戏设置 → 游戏 → 运行信息显示」选择「关闭」可隐藏整行。使用预编译播放器时，pack.py 在本地更新四条显示文本，保留字符串编号和其余资源。首次升级请勿使用 -ReuseData。
+
+## 获取源码
+
+```sh
+git clone --single-branch --branch rp-duo https://github.com/BaruaBee/Pal3.Unity-Duo.git Pal3Duo
+cd Pal3Duo
+```
 
 ## 准备文件
 
@@ -16,7 +25,7 @@
 $game = 'E:/Games/PAL3'
 $player = 'E:/LocalBuild/PAL3_v0.88_Android.apk'
 $build = 'E:/LocalBuild/duo'
-$apk = 'E:/LocalBuild/PAL3-Duo-v05-arm64.apk'
+$apk = 'E:/LocalBuild/PAL3-Duo-v06-arm64.apk'
 $sdk = $env:ANDROID_HOME
 
 ./Duo/Build.ps1 `
@@ -40,7 +49,7 @@ python ./Duo/verify.py $apk $game
 - 在「更多 → 探索辅助」分别设置主线、支线、对话好感和下屏作答。轻触一行立即提交，滑出再松开可取消。点「等到超时」锁定下屏回应，再点可解除锁定。计时照常进行，手柄和上屏仍能作答。未识别时请通过上屏或手柄选择。
 - 长按下屏底栏约一秒保存当前下屏截图。图片位于应用外部文件目录的 `DuoScreens` 中。
 
-测试版 05 的版本号为 0.88.5，versionCode 为 88004。播放器、应用版本或原版数据变化后应重新生成 base.apk。修改原生代码或支线规则后应重新编译 libduo.so。默认完整构建即可，复用时请留意这两项限制。
+测试版 06 的版本号为 0.88.6，versionCode 为 88005。播放器、应用版本或原版数据变化后应重新生成 base.apk。修改原生代码或支线规则后应重新编译 libduo.so。默认完整构建即可，复用时请留意这两项限制。
 
 ## 设计
 

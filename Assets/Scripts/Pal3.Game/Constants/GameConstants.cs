@@ -29,10 +29,6 @@ namespace Pal3.Game.Constants
 
         public const string AppIdentifier = AppIdentifierPrefix + "." + AppName;
 
-        public const string ContactChannels = "Q群：252315306 柒才@B站";
-
-        public const string ContactInfo = AppNameCNFull + "(复刻版) " + ContactChannels;
-
         public const string TestingType = "Alpha";
 
         public const string GithubRepoOwner = "0x7c13";
