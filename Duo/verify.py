@@ -11,6 +11,7 @@ def digest(f):
 with zipfile.ZipFile(apk) as z:
     assert len(z.namelist())==len(set(z.namelist()))
     assert not any(p.lower().endswith(('.arc','.save','.p12','.pass')) for p in z.namelist())
+    assert 'org.rpduo.pal3ax'.encode('utf-16le') in z.read('AndroidManifest.xml')
     dex=z.read('classes2.dex')
     for name in ['Start','Game','Panel']:assert ('Lduo/'+name+';').encode() in dex
     art=Path(__file__).with_name('Art.ps1').read_text(encoding='utf8')
@@ -23,42 +24,42 @@ with zipfile.ZipFile(apk) as z:
     print(f'Checked {len(ids)} original menu sprites and WenKai font')
     choices=z.read('assets/duoskin/choices.tsv').decode().splitlines()
     hints={x.split('\t')[0]:x.split('\t')[1:] for x in choices}
-    assert len(hints)==len(choices)==108
-    assert sum(v[0]=='T' for v in hints.values())==30
-    assert sum(v[0]=='N' for v in hints.values())==48
-    assert sum(v[0]=='C' for v in hints.values())==28
-    assert sum(v[0]=='W' for v in hints.values())==2
+    assert len(hints)==len(choices)==40
+    for kind,n in [('C',3),('N',25),('F',8),('E',4)]:
+        assert sum(v[0]==kind for v in hints.values())==n
     for row in hints.values():
-        assert len(row) in (5,7,9,11,13) and all(row[1::2])
-        assert all(bool(x)==(row[0] in ['C','T']) for x in row[2::2])
-    assert len(hints['q01.1317.247'])==13
-    assert hints['q01.1009.3468'][2::2]==['雪见 +3','无变化','雪见 +5']
-    assert hints['q08.1603.1337'][2::2]==['雪见 +5','花楹 +10']
-    assert hints['m08.1002.1636'][4]=='雪见 +5   龙葵 +3'
-    assert hints['q01.1803.2220'][0]=='W'
-    print('Checked 76 choice groups and 32 timed prompts')
+        assert 5<=len(row)<=21 and len(row)%2 and all(row[1::2])
+        assert all(bool(x)==(row[0] in ['C','F']) for x in row[2::2])
+        if row[0] in ['E','F']:assert len(row)==5 and all(700<=int(v)<=706 for v in row[1::2])
+    assert max(map(len,hints.values()))==21
+    assert hints['q02.2003.437'][2::2]==['温慧 +10','温慧 +5   王蓬絮 +10']
+    assert hints['m10.2001.1463'][2::2]==['王蓬絮 +10','温慧 +5   王蓬絮 +5']
+    assert hints['m11.2001.3102'][2::2]==['温慧 +10','无变化']
+    assert hints['q01.3001.3877']==['F','705','温慧 +5','702','无变化']
+    assert hints['q07.1015.745'][2::2]==['无变化','王蓬絮 +5']
+    print('Checked 28 choice groups and 12 symbol pairs')
     guide=z.read('assets/duoskin/guide.tsv')
     assert guide==Path(__file__).with_name('guide.tsv').read_bytes()
     book=[s.split('\t') for s in guide.decode().splitlines()]
-    assert len(book)==48 and len(set(s[1] for s in book))==48
+    assert len(book)==38 and len(set(s[1] for s in book))==38
     for row in book:
         assert len(row)==6 and all(row) and max(map(len,row[2:]))<=28
-        assert all(re.fullmatch('[mq][0-9]{2}',area) for area in row[0].split(','))
+        assert all(re.fullmatch('[mqy][0-9]{2}',area) for area in row[0].split(','))
     events=z.read('assets/duoskin/events.tsv').decode().splitlines()
-    assert len(set(events))==len(events)>90
-    assert all(re.fullmatch(r'[mq][0-9]{2}\.1[0-9]{3}\.[0-9]+',key) for key in events)
-    assert {'q01.1901.10201','q01.1003.10202','q01.1006.10402'}<=set(events)
-    assert not {'q01.104.10201','q01.1901.10202','q01.1005.10402'}&set(events)
+    assert len(set(events))==len(events)==110
+    assert all(re.fullmatch(r'[mqy][0-9]{2}\.[2-5][0-9]{3}\.[0-9]+',key) for key in events)
+    assert {'q01.2002.10101','q01.4002.10200','q02.2003.20400'}<=set(events)
+    assert not any(key.startswith('q01.2016.') for key in events)
     assert 'assets/duoskin/routes.tsv' not in z.namelist()
     print(f'Checked {len(events)} story conditions and {len(book)} guide entries')
     lib=z.read('lib/arm64-v8a/libil2cpp.so')
     own=z.read('lib/arm64-v8a/libduo.so')
-    assert b'Java_duo_Game_tick' in own
-    assert all(name.encode() in own for name in ['泪眼问花','双头鸟','绿波红露斩','铃中精灵','_selectionOwner','_activeDialogue'])
+    assert b'Java_duo_Game_tick' in own and b'TestScreen' not in own
+    assert all(name.encode() in own for name in ['母慈子孝','小雷公','无盐女','玉红草','_selectionOwner','_miniGameHost'])
     funcs=re.findall(rb'X\(\w+\*?,(\w+),',Path(__file__).with_name('bridge.cpp').read_bytes())
     for name in funcs:assert b'il2cpp_'+name+b'\0' in lib,name
     index=z.read('assets/files.tsv').decode().splitlines()
-    assert len(index)==354
+    assert len(index)==494
     for item in index:
         name,size,sha=item.split('\t')
         assert (root/name).stat().st_size==int(size)

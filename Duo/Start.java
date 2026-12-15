@@ -39,9 +39,9 @@ public final class Start extends Activity {
         LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
         kai=Typeface.createFromAsset(getAssets(),"duoskin/kai.ttf");
         box.setGravity(Gravity.CENTER);
-        box.setBackground(new android.graphics.drawable.BitmapDrawable(getResources(),Panel.read(this,76)));
+        box.setBackground(new android.graphics.drawable.BitmapDrawable(getResources(),Panel.read(this,530)));
         setContentView(box);
-        row(box,"仙剑三  ·  双屏",30,0xffffdea1);
+        row(box,"仙剑三外传 · 问情篇  ·  双屏",30,0xffffdea1);
         note=row(box,"检查本地资源…",15,0xffd5ede1);
         permission=row(box,"",15,0xff87dfc9);
         permission.setOnClickListener(v->{
@@ -49,10 +49,11 @@ public final class Start extends Activity {
             catch(Exception e){note.setText("请在系统设置中允许本应用显示在其他应用上层");}
         });
         enter=row(box,"准备中",18,0xffffdea1);
-        enter.setBackground(new android.graphics.drawable.BitmapDrawable(getResources(),Panel.read(this,434)));
+        enter.setBackground(new android.graphics.drawable.BitmapDrawable(getResources(),Panel.read(this,13)));
         enter.setPadding(24,12,24,12);
+        enter.getLayoutParams().width=(int)(getResources().getDisplayMetrics().density*274);
         enter.setOnClickListener(v->{if(ready){startActivity(new Intent(this,Game.class));finish();}});
-        row(box,"Pal3.Unity  v0.88    /    RP Duo Lite Plus    ·    测试版 05",12,0xffa1bcb3);
+        row(box,"Pal3.Unity  v0.88    /    RP Duo Lite Plus    ·    测试版 01",12,0xffa1bcb3);
         new Thread(()->{
             try{prepare();runOnUiThread(()->{
                 ready=true;note.setText("本地资源就绪   ·   首次打开游戏可能需要稍候");
@@ -69,7 +70,7 @@ public final class Start extends Activity {
     void prepare() throws Exception {
         File base=getExternalFilesDir(null);
         if(base==null)throw new IOException("应用存储不可用");
-        File root=new File(base,"PAL3");
+        File root=new File(base,"PAL3A");
         BufferedReader in=new BufferedReader(new InputStreamReader(getAssets().open("files.tsv"),"UTF-8"));
         byte[] buf=new byte[512*1024];
         ArrayList<String[]> todo=new ArrayList<>();long total=0;

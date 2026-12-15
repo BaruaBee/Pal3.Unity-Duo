@@ -17,25 +17,22 @@ def scripts(f):
 
 
 def table(build):
-    root=build/'scenes'
+    from choices import parse
     entries=set()
-    # Manually checked dialogue branches without a direct write to the story variable.
-    extra={('q07',1002),('q07',1003),('q17',1002),('q17',1003),('m25',1004),('q08',1013),('q12',1003)}
-    # Remove reminder dialogue and portal-only steps.
-    skip={('q01',1004),('q01',1013),('q01',1014),('q09',1006),('q09',1002)}
-    ignore={('q01',1005,10402),('q06',1001,40101)}
-    for f in sorted(root.glob('*/*.sce')):
-        city=f.parent.name
-        if city!=f.stem or city.startswith("t"):continue
-        for sid,note,data in scripts(f):
-            if not 1000<=sid<2000 or note.startswith('_') or (city,sid) in skip:continue
-            if (city,sid) not in extra and not re.search(rb'\x0d\0\x01\0.{4}\0\x80',data,re.S):continue
-            for test in re.finditer(rb'\x08\0\x01\0(.{4})\0\x80',data,re.S):
-                step=struct.unpack('<I',test[1])[0]
-                if (city,sid,step) in ignore or not 10000<=step<160000:continue
-                entries.add((city,sid,step))
-    assert ('q01',1901,10201) in entries and ('q01',1003,10202) in entries
-    assert ('q01',1005,10402) not in entries and ('q01',104,10201) not in entries
+    for f in sorted((build/'scenes/sce').glob('*.sce')):
+        for sid,name,data in scripts(f):
+            # 1xxx are scene transfers. Only map actual progression scripts.
+            if not (2000<=sid<3000 or (f.stem,sid) in {('q01',4002),('q02',5031)}):continue
+            if '通路限制' in name:continue
+            ops=list(parse(data))
+            if not any(k==13 and v[0]==32768 for _,k,v,_ in ops):continue
+            for j,(_,k,v,_) in enumerate(ops):
+                if k!=8 or v[0]!=32768:continue
+                stop=next((a[0] for _,code,a,_ in ops[j+1:] if code==12),None)
+                if stop and any(p<stop and code==13 and a[0]==32768 and a[1]!=v[1]
+                                for p,code,a,_ in ops[j+1:]):
+                    entries.add((f.stem,sid,v[1]))
+    assert ('q01',2002,10101) in entries and ('q02',2003,20400) in entries
     print(len(entries),'story checks for',len({(a,b) for a,b,_ in entries}),'event scripts')
     return ''.join(f'{a}.{b}.{c}\n' for a,b,c in sorted(entries))
 

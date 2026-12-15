@@ -128,6 +128,7 @@ template<class... T> static void row(S& out,S name,T... args){
 static int save(P saves){
     if(!num(call(saves,"CanSave")))return 0;
     for(int i=99;i>=1;i--){
+        if(i==98)continue; // PAL3A reserves this slot for completion saves.
         P exists=one(saves,"SaveSlotExists",i);
         if(exists&&!num(exists))return num(one(saves,"SaveGameStateToSlot",i))?i:0;
     }return 0;
@@ -163,7 +164,7 @@ static void bag(S& out,P inv,P progress,int target,int chosen,int slot){
 }
 static void party(S& out,P game,P progress,P team,int flags,bool combat){
     catalog(field(game,"_inventoryManager"));
-    if(flags&128)for(int id:{1,2,3,5})row(out,"F",id,num(one(field(game,"_favorManager"),"GetFavorByActor",id)));
+    if(flags&128)for(int id:{1,2})row(out,"F",id,num(one(field(game,"_favorManager"),"GetFavorByActor",id)));
     if(combat)return;
     for(int id=0;id<=4;id++){
         if(!num(one(team,"IsActorInTeam",id)))continue;
@@ -267,52 +268,86 @@ static bool choose(P dm,P item){
 // gets its own ticket, including repeats of the same script offset.
 static S questionKey;
 static int ticket=0;
-static bool responding=false;
-static void decision(S& out,P game,int request,int index,int expected){
-    P dm=field(game,"_dialogueManager");
-    bool timed=val(dm,"_trackingReactionTime")!=0;
-    P dlg=timed?field(dm,"_activeDialogue"):nullptr;
-    P owner=timed?field(dlg,"Item1"):field(dm,"_selectionOwner");
-    if(!owner){questionKey.clear();responding=false;return;}
-    P list=field(dm,"_selectionButtons");
-    int count=timed?0:val(list,"_size");
-    if(!timed&&(count<2||count>6))return;
+static bool isSymbol(const S& area,int sid,int pc){
+    #include "symbols.inc"
+    return false;
+}
+static bool location(P owner,S& area,int& sid,int& pc){
     S script=str(field(owner,"_scriptFile"));
     P position=call(field(owner,"_scriptDataReader"),"get_Position");
-    if(script.size()!=7||sizeOf(cls(position))!=8)return;
-    int64_t pc=*static_cast<int64_t*>(object_unbox(position));
-    if(pc<=0||pc>10000000)return;
-    int sid=val(owner,"<ScriptId>k__BackingField");
-    Array buttons(field(list,"_items"));
-    P identity=timed?field(dlg,"Item2"):buttons.at(0);
-    if(!identity)return;
-    int hash=num(call(identity,"GetHashCode"));
-    S key=script+"."+as(sid)+"."+as(int(pc))+"."+as(count)+"."+as(hash);
-    if(key!=questionKey){
-        questionKey=key;ticket=ticket>=2000000000?1:ticket+1;responding=false;
-    }
-    int ms=0;
-    if(timed){
-        P elapsed=field(dm,"_reactionElapsed");
-        if(sizeOf(cls(elapsed))!=8)return;
-        double seconds=*static_cast<double*>(object_unbox(elapsed));
-        if(!(seconds>=0 && seconds<4))return;
-        ms=4000-int(1000*seconds);
-    }
-    if(request==ticket&&expected==count&&index>=0){
-        if(!timed&&index<count){
-            if(choose(dm,buttons.at(index))){questionKey.clear();return;}
-            row(out,"J",ticket);
-        }else if(timed&&index==0)responding=true;
-    }
-    // A click while the text is typing first reveals it. Continue requesting
-    // the normal skip only while this exact timed coroutine is still waiting.
-    if(timed&&responding&&!num(call(field(game,"_gameStateManager"),"get_IsDebugging"))){
-        if(!val(dm,"_isSkipDialogueRequested"))put(dm,"_isSkipDialogueRequested",true);
-    }
-    row(out,"H",script.substr(0,3),sid,int(pc),count,ticket,ms);
+    if(script.size()<7||sizeOf(cls(position))!=8)return false;
+    int64_t offset=*static_cast<int64_t*>(object_unbox(position));
+    if(offset<=0||offset>10000000)return false;
+    area=script.substr(script.size()-7,3);
+    for(char& c:area)if(c>='A'&&c<='Z')c+='a'-'A';
+    sid=val(owner,"<ScriptId>k__BackingField");pc=int(offset);
+    return true;
 }
-static S sideName(P game,const S& city,int sid,int story,unsigned flower){
+// Only respond to the current screen's two native buttons, with a unique
+// matching PAL3A command 185 still waiting in the script manager.
+static bool symbols(P game,P screen,P* pair,S& area,int& sid,int& pc){
+    if(!buttonClass||!num(call(screen,"get_CanAcceptInput")))return false;
+    P root=field(screen,"Root");
+    if(!root)return false;
+    // FortuneTellingMiniGame captures both buttons for its native highlight action.
+    P target=field(field(screen,"Primary"),"m_target");
+    pair[0]=field(target,"first");pair[1]=field(target,"second");
+    if(!pair[0]||!pair[1]){
+        int count=num(call(root,"get_childCount"));
+        P type=type_get_object(class_get_type(buttonClass));
+        for(int j=0;j<min(count,64);j++){
+            P child=one(root,"GetChild",j);
+            S name=str(call(child,"get_name"));
+            if(name!="Choice1"&&name!="Choice2")continue;
+            bool inactive=false;
+            P btn=call(call(child,"get_gameObject"),"GetComponentInChildren",{type,&inactive});
+            if(btn)pair[name=="Choice1"?0:1]=btn;
+        }
+    }
+    for(int i=0;i<2;i++){
+        P btn=pair[i];
+        if(!btn||strcmp(class_get_name(cls(btn)),"MiniGameButton")||
+           call(call(btn,"get_transform"),"get_parent")!=root||
+           str(call(btn,"get_name"))!=(i==0?"Choice1":"Choice2"))return false;
+    }
+    P list=field(field(game,"_scriptManager"),"_runningScripts");
+    Array runners(field(list,"_items"));int found=0;
+    for(int i=0;i<min(runners.n,val(list,"_size"));i++){
+        S region;int id,pos;
+        if(location(runners.at(i),region,id,pos)&&isSymbol(region,id,pos)){
+            area=region;sid=id;pc=pos;found++;
+        }
+    }
+    return found==1;
+}
+static void decision(S& out,P game,int request,int index,int expected){
+    P dm=field(game,"_dialogueManager"),owner=field(dm,"_selectionOwner");
+    P list=field(dm,"_selectionButtons");
+    int count=val(list,"_size"),sid=0,pc=0;S area;
+    P pair[2]={},host=field(game,"_miniGameHost");
+    P screen=owner?nullptr:call(host,"get_Current");
+    Array buttons(field(list,"_items"));
+    if(owner){
+        if(count<2||count>10||!location(owner,area,sid,pc)||!buttons.at(0)){questionKey.clear();return;}
+    }else{
+        if(!screen||!symbols(game,screen,pair,area,sid,pc)){questionKey.clear();return;}
+        count=2;
+    }
+    int hash=num(call(screen?pair[0]:buttons.at(0),"GetHashCode"));
+    S key=area+"."+as(sid)+"."+as(pc)+"."+as(count)+"."+as(hash);
+    if(key!=questionKey){
+        questionKey=key;ticket=ticket>=2000000000?1:ticket+1;
+    }
+    if(request==ticket&&expected==count&&index>=0&&index<count){
+        if(screen){
+            call(call(pair[index],"get_onClick"),"Invoke");
+            if(call(host,"get_Current")!=screen){questionKey.clear();return;}
+        }else if(choose(dm,buttons.at(index))){questionKey.clear();return;}
+        row(out,"J",ticket);
+    }
+    row(out,"H",area,sid,pc,count,ticket);
+}
+static S sideName(P game,const S& city,int sid,int story){
     auto var=[&](uint16_t key){return num(call(field(game,"_userVariableManager"),"Get",{&key}),-1);};
     auto have=[&](int id){return num(one(field(game,"_inventoryManager"),"HaveItem",id))!=0;};
     auto inTeam=[&](int id){return num(one(field(game,"_teamManager"),"IsActorInTeam",id))!=0;};
@@ -364,16 +399,15 @@ static void mapData(S& out,P game,P scene,P player,int flags,bool refresh){
     if(story<=0)return;
     S area=str(city);
     for(char& c:area)if(c>='A'&&c<='Z')c+='a'-'A';
-    unsigned flower=area=="q01"?num(one(field(game,"_favorManager"),"GetFavorByActor",5)):0;
     auto point=[&](int sid,int x,int y,const S& label){
         if(x>=-1&&x<=w&&y>=-1&&y<=h)
-            row(out,"T",sid,clamp(x,0,w-1),clamp(y,0,h-1),label,sideName(game,area,sid,story,flower));
+            row(out,"T",sid,clamp(x,0,w-1),clamp(y,0,h-1),label,sideName(game,area,sid,story));
     };
     each(call(scene,"GetAllSceneObjects"),[&](int id,P obj){
         if(!val(obj,"_isActivated"))return;
         P data=call(obj,"get_ObjectInfo");
         int kind=val(data,"Type"),script=val(data,"ScriptId");
-        if(script<1000||script>=2000||val(data,"LayerIndex",-1)!=z)return;
+        if(script<2000||script>=6000||val(data,"LayerIndex",-1)!=z)return;
         if(kind!=0&&kind!=16&&kind!=20)return;
         if(!val(data,"Times"))return;
         P box=field(data,"TileMapTriggerRect");
@@ -389,7 +423,7 @@ static void mapData(S& out,P game,P scene,P player,int flags,bool refresh){
     each(call(scene,"GetAllActors"),[&](int id,P actor){
         if(!actor||!num(call(actor,"get_IsActive")))return;
         int script=num(call(actor,"GetScriptId"));
-        if(script<1000||script>=2000)return;
+        if(script<2000||script>=6000)return;
         P npc=call(actor,"get_Info");
         if(!npc||val(npc,"LayerIndex",-1)!=z)return;
         P unit=one(scene,"GetActorGameEntity",id);
@@ -474,7 +508,7 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
     }
     row(out,"S",state,num(call(inv,"GetTotalMoney")),active?1:0,fighting?1:0);
     if(scene&&!fighting)decision(out,game,action==9?id:0,who,slot);
-    else {questionKey.clear();responding=false;}
+    else {questionKey.clear();}
     if(page==3&&scene&&state==1){
         P loc=call(scene,"GetSceneInfo");
         row(out,"L",str(field(loc,"CityName")));

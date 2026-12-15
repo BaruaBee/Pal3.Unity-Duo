@@ -2,8 +2,8 @@
 from pathlib import Path
 import hashlib,struct,sys,zipfile,shutil
 from struct import pack,unpack_from
-BASE='c194e3613570ef963ff069b0a4c212b024831b1cf1c7cf991b4d08d5d4597b67'
-PKG='org.rpduo.pal3x'
+BASE='37afb18537b7ef452bf9e126190e0c1349248c99c7ec82d16a65595797a92992'
+PKG='org.rpduo.pal3ax'
 def u(b,i):return unpack_from('<I',b,i)[0]
 def manifest(b):
     # Keep the original resource map and all platform attributes. Append pool entries.
@@ -15,10 +15,10 @@ def manifest(b):
         k=off+u(pool,28+4*i)
         size=unpack_from('<H',pool,k)[0]
         names.append(pool[k+2:k+2+2*size].decode('utf-16le'))
-    names[names.index('com.Jackil.PAL3')]=PKG
+    names[names.index('com.Jackil.PAL3A')]=PKG
     names[names.index('com.unity3d.player.UnityPlayerActivity')]='duo.Game'
-    names.extend(['duo.Start','android.permission.SYSTEM_ALERT_WINDOW','仙剑三 · 双屏'])
-    names.append('0.88.5')
+    names.extend(['duo.Start','android.permission.SYSTEM_ALERT_WINDOW','问情篇 · 双屏'])
+    names.append('0.88.1')
     offsets=bytearray(); data=bytearray()
     for s in names:
         offsets+=pack('<I',len(data))
@@ -44,7 +44,7 @@ def manifest(b):
     for i,(kind,name,x) in enumerate(chunks):
         if kind==258 and name=='manifest':
             change(x,'versionName',n+3)
-            struct.pack_into('<I',x,attr(x,'versionCode')+16,88004)
+            struct.pack_into('<I',x,attr(x,'versionCode')+16,88001)
         if kind==258 and name=='application':change(x,'label',n+2)
         if i==start:
             launch=x.copy();change(launch,'name',n)
@@ -65,7 +65,7 @@ def prepare(base,root,path):
             if name.startswith(('lib/armeabi-v7a/', 'META-INF/')):continue
             b=src.read(e)
             if name=='AndroidManifest.xml':b=manifest(b)
-            if name=='resources.arsc':b=b.replace('com.Jackil.PAL3'.encode('utf-16le'),PKG.encode('utf-16le'))
+            if name=='resources.arsc':b=b.replace('com.Jackil.PAL3A'.encode('utf-16le'),PKG.encode('utf-16le'))
             dst.writestr(name,b,compress_type=e.compress_type)
         index=[]
         for folder,ext in [('basedata','cpk'),('scene','cpk'),('movie','cpk'),('music','cpk'),('snd','wav')]:
@@ -74,7 +74,9 @@ def prepare(base,root,path):
             for f in files:
                 name=folder+'/'+f.name
                 h=hashlib.sha256()
-                with f.open('rb') as source,dst.open('assets/duodata/'+name,'w') as out:
+                entry=zipfile.ZipInfo('assets/duodata/'+name)
+                if folder in ('basedata','scene','snd'):entry.compress_type=zipfile.ZIP_DEFLATED
+                with f.open('rb') as source,dst.open(entry,'w') as out:
                     while chunk:=source.read(1024*1024):
                         h.update(chunk);out.write(chunk)
                 index.append(f'{name}\t{f.stat().st_size}\t{h.hexdigest()}')

@@ -7,10 +7,10 @@ import android.view.*;
 import java.util.*;
 
 final class Panel extends View {
-    static final int BG=0xff001e25, CARD=0xff073e44, LIGHT=0xff10645e, INK=0xfffff6dd,
-        QUIET=0xffb7ddd2, JADE=0xff83efd2, GOLD=0xffffde91, RED=0xfffa9378;
-    static final int[] portraits={297,299,301,298,300}, faces={405,403,401,404,406};
-    static final int[] navIdle={549,526,527,550}, navGold={552,544,545,520};
+    static final int BG=0xff041c35, CARD=0xff073e44, LIGHT=0xff3285a0, INK=0xfffff6dd,
+        QUIET=0xffbfdced, JADE=0xff85e3ff, GOLD=0xffffde91, RED=0xfffa9378;
+    static final int[] portraits={109,110,111,112,113}, faces={196,198,195,194,197};
+    static final int[] navIdle={253,244,241,238}, navGold={230,229,227,226};
     static final String[] nav={"地图","背包","人物","更多"};
     final android.util.SparseArray<Bitmap> atlas=new android.util.SparseArray<>();
     final Paint brush=new Paint(Paint.FILTER_BITMAP_FLAG|Paint.ANTI_ALIAS_FLAG);
@@ -28,16 +28,13 @@ final class Panel extends View {
         dest.set(x,y,x+w,y+h);brush.setAlpha(alpha);c.drawBitmap(img,null,dest,brush);
     }
     void panelFrame(Canvas c){
-        Bitmap art=atlas.get(76);
-        if(art==null){art=read(game,76);atlas.put(76,art);}
-        int h=art.getHeight(),bottom=combat?597:522;
-        brush.setAlpha(255);
-        // Keep the horizontal rules inside narrow margins, clear of the text.
-        strip.set(0,0,art.getWidth(),32);dest.set(5,66,795,87);c.drawBitmap(art,strip,dest,brush);
-        strip.set(0,32,art.getWidth(),h-18);dest.set(5,87,795,bottom-12);c.drawBitmap(art,strip,dest,brush);
-        strip.set(0,h-18,art.getWidth(),h);dest.set(5,bottom-12,795,bottom);c.drawBitmap(art,strip,dest,brush);
+        int bottom=combat?597:522;
+        sprite(c,16,5,66,790,bottom-66,255);
+        rect(c,11,75,778,bottom-82,0xee052340);
+        rect(c,24,83,752,1,0x668dd6ed);
+        rect(c,24,bottom-15,752,1,0x668dd6ed);
     }
-    static final String[] names={"景天","雪见","龙葵","紫萱","长卿","花楹"};
+    static final String[] names={"南宫煌","温慧","王蓬絮","星璇","雷元戈","桃子"};
     static final String[] gear={"武器","冠帽","衣饰","鞋履","佩饰一","佩饰二"};
     static final String[] categories={"全部","药品","装备","其他"};
     final Game game;
@@ -62,19 +59,14 @@ final class Panel extends View {
     final ArrayList<String[]> chapters=new ArrayList<>();
     final HashMap<String,String[]> choices=new HashMap<>();
     String[] hint;
-    int ticket,shownTicket,downTicket,waitingTicket,sentTicket,failedTicket,remainMs,pressed=-1;
+    int ticket,shownTicket,downTicket,sentTicket,failedTicket,pressed=-1;
     long ignoreUntil;
-    boolean showEffects(){return (prefsBits&4)!=0&&(hint[1].equals("C")||hint[1].equals("T"));}
+    boolean showEffects(){return (prefsBits&4)!=0&&(hint[1].equals("C")||hint[1].equals("F"));}
     boolean touchChoices(){return (prefsBits&32)!=0;}
-    boolean timedChoice(){return hint[1].equals("T")||hint[1].equals("W");}
+    boolean symbols(){return hint[1].equals("F")||hint[1].equals("E");}
     void answer(int token,int j){
         if(hint==null||ticket!=token||!touchChoices()||sentTicket==token)return;
-        if(timedChoice()&&j==1){
-            waitingTicket=waitingTicket==token?0:token;
-            invalidate();return;
-        }
-        if(waitingTicket==token)return;
-        int count=timedChoice()?0:(hint.length-2)/2;
+        int count=(hint.length-2)/2;
         if(!game.pending.compareAndSet(null,new int[]{9,token,j,count})){
             failedTicket=token;invalidate();return;
         }
@@ -152,20 +144,20 @@ final class Panel extends View {
                     int[] pixels=new int[mw*mh];
                     for(int j=0;j<pixels.length;j++){
                         int bits=Character.digit(r[1].charAt(j/4),16);
-                        if((bits&(1<<(j%4)))!=0)pixels[j]=0xe3215b56;
+                        if((bits&(1<<(j%4)))!=0)pixels[j]=0xe31b5279;
                     }
                     for(int j=0;j<pixels.length;j++){
                         if(pixels[j]!=0 && (j<mw||j>=pixels.length-mw||j%mw==0||j%mw==mw-1||
                             pixels[j-1]==0||pixels[j+1]==0||pixels[j-mw]==0||pixels[j+mw]==0))
-                            pixels[j]=0xff0a3b40;
+                            pixels[j]=0xff092947;
                     }
                     terrain=Bitmap.createBitmap(pixels,mw,mh,Bitmap.Config.ARGB_8888);break;
                 case "J":failedTicket=i(r,1);sentTicket=0;break;
                 case "H":
                     String[] h=choices.get(r[1].toLowerCase(Locale.ROOT)+"."+r[2]+"."+r[3]);
-                    if(h!=null&&(touchChoices()||((prefsBits&4)!=0&&(h[1].equals("C")||h[1].equals("T"))))
-                       &&((h[1].equals("T")||h[1].equals("W"))?i(r,4)==0:i(r,4)==(h.length-2)/2)){
-                        hint=h;ticket=i(r,5);remainMs=i(r,6);
+                    if(h!=null&&(touchChoices()||((prefsBits&4)!=0&&(h[1].equals("C")||h[1].equals("F"))))
+                       &&i(r,4)==(h.length-2)/2){
+                        hint=h;ticket=i(r,5);
                     }
                     break;
                 case "O":story=i(r,1);markers.clear();break;
@@ -176,8 +168,8 @@ final class Panel extends View {
                         boolean seen=false;
                         for(int j=0;j<markers.size();j++){
                             String[] m=markers.get(j);
-                            // One side quest may have many adjacent trigger rectangles.
-                            if(!main&&m[1].equals(r[1])&&!m[5].isEmpty()){
+                            // The same event can be bound to multiple adjacent rectangles.
+                            if(m[1].equals(r[1])&&m[5].equals(r[5])){
                                 if(Math.hypot(i(r,2)-x,i(r,3)-y)<Math.hypot(i(m,2)-x,i(m,3)-y))markers.set(j,r);
                                 seen=true;break;
                             }
@@ -205,7 +197,7 @@ final class Panel extends View {
     }
     String signed(int n){return n>0?"+"+n:""+n;}
     String[] member(){for(String[] a:party)if(i(a,1)==actor)return a;return null;}
-    void page(int p){if(p!=page()){items.clear();offset=0;}game.request=p;selected=0;menu=0;delta="";confirm=null;invalidate();}
+    void page(int p){if(p!=page()){items.clear();offset=0;until=0;}game.request=p;selected=0;menu=0;delta="";confirm=null;invalidate();}
     void rect(Canvas c,float x,float y,float w,float h,int color){
         paint.setStyle(Paint.Style.FILL);paint.setColor(color);c.drawRect(x,y,x+w,y+h,paint);
     }
@@ -215,11 +207,11 @@ final class Panel extends View {
         frame.lineTo(r,b-k);frame.lineTo(r-k,b);frame.lineTo(l+k,b);
         frame.lineTo(l,b-k);frame.lineTo(l,t+k);frame.close();
         c.save();c.clipPath(frame);rect(c,x,y,w,h,on?LIGHT:BG);
-        sprite(c,pattern,x,y,w,h,on?164:67);
+        sprite(c,on?21:pattern,x,y,w,h,on?203:100);
         if(on)rect(c,x,y,w,h,0x66fff2bc);
         c.restore();
         paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(on?2:1.25f);
-        paint.setColor(on?GOLD:0xff559d96);c.drawPath(frame,paint);
+        paint.setColor(on?GOLD:0xff6598c5);c.drawPath(frame,paint);
         if(on){
             paint.setColor(0xaa345e4e);paint.setStrokeWidth(1);
             c.drawLine(l+k,t+3,r-k,t+3,paint);c.drawLine(l+k,b-3,r-k,b-3,paint);
@@ -232,21 +224,20 @@ final class Panel extends View {
     }
     String clip(String s,int n){return s.length()>n?s.substring(0,n-1)+"…":s;}
     void button(Canvas c,String s,int x,int y,int w,int h,boolean on,Runnable job){
-        tablet(c,x,y,w,h,on,434);
+        tablet(c,x,y,w,h,on,13);
         label(c,s,x+w*.5f,y+h*.5f,Math.min(26,(w-16f)/Math.max(1,s.length())),on?0xff163a35:INK,true);
         hit(x,y,w,h,job);
     }
     void person(Canvas c,int id,int x,int y,int w,int h,Runnable job){
         boolean on=id==actor;
-        tablet(c,x,y,w,h,on,436);
-        if(id<faces.length)sprite(c,faces[id],x+8,y+(h-45)*.5f,43,45,255);
-        label(c,names[id],x+w*.5f+19,y+h*.5f,24,on?0xff153e36:INK,true);
+        tablet(c,x,y,w,h,on,12);
+        if(id<faces.length)sprite(c,faces[id],x+6,y+(h-42)*.5f,40,42,255);
+        label(c,names[id],x+w*.5f+21,y+h*.5f,Math.min(24,(w-52f)/names[id].length()),on?0xff153e36:INK,true);
         hit(x,y,w,h,job);
     }
     void navigation(Canvas c){
-        sprite(c,440,0,522,256,78,255);sprite(c,441,256,522,288,78,255);
-        c.save();c.translate(800,0);c.scale(-1,1);sprite(c,440,0,522,256,78,255);c.restore();
-        rect(c,0,529,800,64,0x73002027);
+        sprite(c,13,4,522,792,78,255);
+        rect(c,0,529,800,64,0x80001b34);
         for(int j=0;j<4;j++){
             final int p=j;int x=12+196*j;boolean on=page()==j||(page()==4&&j==3);
             if(j>0)rect(c,x-5,541,1.5f,40,0x907cbca7);
@@ -262,8 +253,8 @@ final class Panel extends View {
         super.onDraw(c);scale=Math.min(getWidth()/800f,getHeight()/600f);
         ox=(getWidth()-800*scale)/2;oy=(getHeight()-600*scale)/2;
         c.save();c.translate(ox,oy);c.scale(scale,scale);hits.clear();tasks.clear();
-        sprite(c,278,0,0,800,600,255);
-        rect(c,0,0,800,600,0x63001d25);
+        sprite(c,530,0,0,800,600,255);
+        rect(c,0,0,800,600,0x87001634);
         shownTicket=ticket;
         if(hint!=null&&!combat){
             showHint(c);c.restore();return;
@@ -271,7 +262,7 @@ final class Panel extends View {
         boolean idle=!combat&&((page()==0&&place.isEmpty())||((page()==1||page()==4)&&state!=1)
             ||(page()==2&&(state!=1||member()==null)));
         if(!idle){
-            rect(c,12,6,776,60,0x72001b24);
+            rect(c,12,6,776,60,0xbf001b34);
             if(page()!=0||combat)panelFrame(c);
         }
         if(combat)fight(c);
@@ -281,46 +272,50 @@ final class Panel extends View {
         else more(c);
         if(!combat)navigation(c);
         if(confirm!=null){
-            hits.clear();tasks.clear();c.drawColor(0xb0001012);sprite(c,228,76,168,648,274,255);
+            hits.clear();tasks.clear();c.drawColor(0xb0001012);sprite(c,182,76,168,648,274,255);
             label(c,prompt,400,241,24,GOLD,true);
             button(c,"取消",110,304,266,70,false,()->confirm=null);
             button(c,"确认",422,304,266,70,true,()->{Runnable f=confirm;confirm=null;f.run();});
         }
-        if(SystemClock.uptimeMillis()<until){tablet(c,70,443,660,67,false,438);label(c,message,400,477,22,INK,true);}
+        if(SystemClock.uptimeMillis()<until){tablet(c,70,443,660,67,false,12);label(c,message,400,477,22,INK,true);}
         c.restore();
     }
     void showHint(Canvas c){
-        rect(c,12,6,776,60,0x85001b24);
+        rect(c,12,6,776,60,0xbf001b34);
         panelFrame(c);
-        boolean timed=timedChoice(),touch=touchChoices(),effects=showEffects();
+        boolean faces=symbols(),touch=touchChoices(),effects=showEffects();
         final int token=ticket;
-        boolean locked=waitingTicket==token,sent=sentTicket==token;
-        header(c,timed?"限时回应":"对话选择",timed?"剩余 "+((remainMs+999)/1000)+" 秒":
-            touch?"轻触下屏作答  ·  手柄可用":"请在上屏作答");
-        if(timed)rect(c,23,62,754f*remainMs/4000f,4,remainMs<1000?RED:GOLD);
+        boolean sent=sentTicket==token;
+        header(c,faces?"表情回应":"对话选择",touch?"轻触下屏作答  ·  手柄可用":"请在上屏作答");
         int n=(hint.length-2)/2;
-        int pitch=Math.min(153,408/n),height=Math.min(114,pitch-8);
-        String[] digits={"壹","贰","叁","肆","伍","陆"};
+        String[] digits={"壹","贰","叁","肆","伍","陆","柒","捌","玖","拾"};
+        int cols=n>6||faces?2:1,rows=(n+cols-1)/cols;
+        int pitch=faces?306:Math.min(153,408/rows),height=Math.min(faces?275:114,pitch-8);
         for(int j=0;j<n;j++){
             final int choice=j;
-            int y=293-pitch*n/2+j*pitch+(pitch-height)/2;
-            boolean selected=(sent&&pressed==j)||(locked&&j==1);
-            tablet(c,37,y,726,height,selected,j==1?436:434);
+            int y=293-pitch*rows/2+(j/cols)*pitch+(pitch-height)/2;
+            int x=37+(j%cols)*370,w=cols==1?726:356;
+            boolean selected=sent&&pressed==j;
+            tablet(c,x,y,w,height,selected,j%2==0?13:12);
             String answer=hint[2+j*2],effect=hint[3+j*2];
-            if(hint[0].equals("q11.1301.1545")&&j==1)effect=money<500?"无变化":"紫萱 +10";
             int mid=y+height/2;
-            label(c,timed?(j==0?"应":"候"):digits[j],88,mid,n>4?25:32,GOLD,true);
-            rect(c,127,y+13,1,height-26,0x9976b5a3);
-            label(c,answer,155,effects?mid-22:mid,Math.min(26,545f/Math.max(1,answer.length())),locked&&j==0?QUIET:INK,false);
-            if(effects)label(c,effect,155,mid+24,25,effect.equals("无变化")?QUIET:JADE,false);
-            if(touch&&!sent&&(!locked||j==1)){
-                label(c,selected?"✓":"›",722,mid,34,GOLD,true);
-                hit(37,y,726,height,()->answer(token,choice));
+            if(faces){
+                label(c,j==0?"左侧回应":"右侧回应",x+w/2,y+43,25,GOLD,true);
+                sprite(c,Integer.parseInt(answer),x+w/2-63,y-12,190,190,255);
+                label(c,effects?effect:touch?"轻触选择":"请在上屏选择",x+w/2,y+219,26,effects&&!effect.equals("无变化")?JADE:INK,true);
+            }else{
+                label(c,digits[j],x+(cols==1?51:31),mid,n>4?24:32,GOLD,true);
+                int offset=cols==1?90:55;
+                rect(c,x+offset,y+13,1,height-26,0x9976b5cd);
+                label(c,answer,x+offset+16,effects?mid-22:mid,Math.min(26,(w-offset-44f)/Math.max(1,answer.length())),INK,false);
+                if(effects)label(c,effect,x+offset+16,mid+24,25,effect.equals("无变化")?QUIET:JADE,false);
+            }
+            if(touch&&!sent){
+                label(c,"›",x+w-20,mid,30,GOLD,true);
+                hit(x,y,w,height,()->answer(token,choice));
             }
         }
-        String foot=!touch?"在上屏选择  ·  下屏仅提示":sent?"正在回应…":
-            locked?"等待计时结束  ·  再点「等到超时」可解除锁定":
-            timed?"轻触及时回应  ·  选择等待可锁定下屏回应":"轻触整行即可确认";
+        String foot=!touch?"在上屏选择  ·  下屏仅提示":sent?"正在回应…":faces?"左右与上屏一致，轻触即可确认":"轻触整行即可确认";
         if(failedTicket==token)foot="未能提交，请用手柄或在上屏选择";
         label(c,foot,400,558,22,failedTicket==token?RED:INK,true);
     }
@@ -330,9 +325,9 @@ final class Panel extends View {
     void idle(Canvas c){
         String msg=state<0?waiting:state==0?"主菜单  ·  等待读档或开始游戏":state==1?"正在读取场景":"剧情播放中";
         c.save();frame.rewind();frame.addCircle(390,301,214,Path.Direction.CW);c.clipPath(frame);
-        sprite(c,245,175,85,430,432,255);
-        sprite(c,277,214,138,350,130,255);c.restore();
-        tablet(c,137,396,526,75,false,434);
+        sprite(c,520,175,85,430,432,255);
+        sprite(c,545,212,151,376,199,255);c.restore();
+        tablet(c,137,396,526,75,false,13);
         label(c,msg,400,433,25,GOLD,true);
     }
     float sx(float a){return cx+(a+.5f)*unit;}
@@ -341,11 +336,11 @@ final class Panel extends View {
         if(!point[5].isEmpty())return "支线 · "+point[5]+"    "+point[4];
         if(area.equals("q01")){
             switch(i(point,1)){
-                case 1901:return "调查架上的紫砂壶";
-                case 1002:return "调查床铺";
-                case 1003:return "与赵文昌交谈";
-                case 1006:return "拾起木剑";
-                case 1015:return "与龙葵交谈";
+                case 2002:return "走近道士";
+                case 4002:return "与顾有利交谈";
+                case 2005:return "走近李三思";
+                case 2006:return "查看悬赏";
+                case 2008:return "走近酒坛";
             }
         }
         return point[4].equals("交谈")?"与任务人物交谈":point[4].equals("走近")?"走近触发剧情":"调查任务物品";
@@ -376,9 +371,9 @@ final class Panel extends View {
             (main>0?"主线 "+main:"")+(main*side>0?"   ":"")+(side>0?"支线 "+side:"");
         label(c,summary,538,35,22,main>0?GOLD:side>0?JADE:QUIET,true);
         button(c,"归位",684,8,101,55,false,()->{dx=dy=0;zoom=1;});
-        sprite(c,372,-12,67,824,455,255);
+        sprite(c,16,9,65,782,458,255);
         c.save();c.clipRect(28,76,772,507);
-        rect(c,28,76,744,431,0x46fff0bd);
+        rect(c,28,76,744,431,0x20fff7dd);
         unit=Math.min(736f/mw,408f/mh)*zoom;
         cx=400-(zoom>1&&((prefsBits&16)!=0)?x+.5f:mw*.5f)*unit+dx;
         cy=291-(zoom>1&&((prefsBits&16)!=0)?y+.5f:mh*.5f)*unit+dy;
@@ -412,7 +407,7 @@ final class Panel extends View {
             if(n%4<2)rect(c,a+3,b,374,55,0x33187877);
             rect(c,a+10,b+54,360,1,0x88579790);
             int kind=group(i(t,3));
-            sprite(c,kind==1?526:kind==2?521:522,a-10,b+10,76,35,245);
+            sprite(c,kind==1?244:kind==2?250:235,a-10,b+10,76,35,245);
             label(c,clip(t[4],10),a+59,b+27,22,INK,false);
             label(c,"× "+t[2],a+328,b+27,21,GOLD,true);
             hit(a,b,380,55,()->{
@@ -484,7 +479,7 @@ final class Panel extends View {
             button(c,"返回",651,7,130,56,false,()->menu=0);
             for(int j=0;j<4;j++){
                 int y=132+81*j;
-                sprite(c,522,19,y-19,83,38,245);
+                sprite(c,235,19,y-19,83,38,245);
                 String line=rows[2+j];
                 label(c,line,100,y,Math.min(25,654f/line.length()),INK,false);
                 if(j<3)rect(c,58,y+40,683,1,0x66599e92);
@@ -523,9 +518,9 @@ final class Panel extends View {
             label(c,money+" 文",359,36,22,INK,true);
             button(c,"攻略卷宗",531,7,248,56,true,this::openBook);
             String[] labels={"探索辅助","逆天改命","快捷存档","上屏菜单","好感度","操作说明"};
-            int[] icons={549,551,522,550,527,523};
+            int[] icons={253,250,235,238,241,247};
             for(int k=0;k<6;k++){final int j=k;int x=23+384*(k%2),y=102+114*(k/2);
-                tablet(c,x,y,370,96,false,new int[]{434,438,436}[k%3]);
+                tablet(c,x,y,370,96,false,new int[]{13,12,13}[k%3]);
                 sprite(c,icons[k],x+24,y+20,123,56,255);
                 label(c,labels[k],x+221,y+48,29,INK,true);
                 hit(x,y,370,96,()->{
@@ -589,7 +584,7 @@ final class Panel extends View {
     void fight(Canvas c){
         header(c,"战况","精   /   气   /   神");
         int j=0;for(String[] t:enemies){
-            int y=86+j++*79;tablet(c,16,y,768,70,false,436);
+            int y=86+j++*79;tablet(c,16,y,768,70,false,12);
             int id=i(t,1);
             if(id<faces.length)sprite(c,faces[id],28,y+10,48,50,255);
             label(c,names[id],84,y+35,23,GOLD,false);

@@ -1,44 +1,41 @@
-# 仙剑三 · 双屏版
+# 仙剑三外传 · 问情篇 · 双屏版
 
-**RP Duo Lite Plus · Android ARM64 · 测试版 05**
+**RP Duo Lite Plus · Android ARM64 · 测试版 01**
 
-上屏用手柄探索、战斗，下屏随时看地图、整理行囊。遇到剧情选择时，可以在下屏查看好感变化，轻触整行作答，选完自动回到原页面。
+上屏用手柄探索，随时在下屏看地图、查看队伍、整理行囊。遇到剧情选择，轻触回答或表情即可继续。可在「更多 → 探索辅助」单独关闭好感预览。
 
-基于 [0x7c13/Pal3.Unity v0.88](https://github.com/0x7c13/Pal3.Unity/tree/v0.88) 的个人双屏适配。目前仅适配《仙剑奇侠传三》本篇。**仓库不提供游戏本体、原版数据包或整合 APK**。请自备 [Steam 版游戏](https://store.steampowered.com/app/1536070/) 并在本地构建。
+本工程由仙剑三双屏版独立适配，基于 [Pal3.Unity v0.88](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.88) 的 PAL3A 播放器。请自备 [Steam 版《问情篇》](https://store.steampowered.com/app/1536080/) 本地构建。**仓库不提供游戏本体、整合 APK、存档或签名密钥。**
 
 [构建与安装](Duo/README.md) · [双屏源码](Duo/) · [上游中文说明](README.upstream.md) · [Upstream English README](README.en-US.md)
 
 ## 双屏实测
 
-| 渝州探索 · 下屏点选任务标记 | 城隍庙对话 · 下屏查看好感变化并作答 |
+| 唐家堡 · 点选主线触发点 | 蜀山 · 预览两位同伴的好感变化 |
 | :---: | :---: |
-| [![上屏景天在赵文昌身旁，下屏地图标出位置并提示与赵文昌交谈](Duo/Screenshots/duo-explore.png)](Duo/Screenshots/duo-explore.png) | [![上屏显示剧情选项，下屏逐项显示回答对好感度的影响](Duo/Screenshots/duo-choice.png)](Duo/Screenshots/duo-choice.png) |
+| [![上屏探索，下屏提示走近道士](Duo/Screenshots/duo-explore.png)](Duo/Screenshots/duo-explore.png) | [![上屏显示文字选项，下屏可直接作答](Duo/Screenshots/duo-choice.png)](Duo/Screenshots/duo-choice.png) |
 
-两组画面均来自测试版 05 在 Android 模拟器上运行的测试存档。每组将同一场景的上屏（1280 × 720）和下屏（960 × 720）截图按原比例上下排列。点击图片可放大查看。
+[![母慈子孝支线的上下屏表情与好感提示](Duo/Screenshots/duo-symbol.png)](Duo/Screenshots/duo-symbol.png)
+
+在 Android 15 模拟器上使用测试存档分别截取同场景上屏（1280 × 720）和虚拟下屏（960 × 720），按原比例上下排列。表情场景来自调试构建。点击图片可放大查看。
 
 ## 下屏细节
 
-| 剧情对话 · 点选回答与好感预览 | 探索地图 · 支线标记与触发方式 |
+| 人物 · 装备与属性 | 行囊 · 分类与数量 |
 | :---: | :---: |
-| [![下屏展示三种回答对龙葵好感的影响](Duo/Screenshots/dialogue.png)](Duo/Screenshots/dialogue.png) | [![渝州东部地图上的支线标记](Duo/Screenshots/map.png)](Duo/Screenshots/map.png) |
-| **行囊 · 按类别查看物品** | **攻略卷宗 · 按当前地区查阅** |
-| [![行囊中的药品和装备](Duo/Screenshots/bag.png)](Duo/Screenshots/bag.png) | [![按地区筛选的离线攻略目录](Duo/Screenshots/guide.png)](Duo/Screenshots/guide.png) |
+| ![南宫煌](Duo/Screenshots/hero.png) | ![行囊](Duo/Screenshots/bag.png) |
+| **地图 · 只显示任务点** | **攻略卷宗 · 地点筛选与续读** |
+| ![唐家堡地图](Duo/Screenshots/map.png) | ![章节索引](Duo/Screenshots/guide.png) |
+| **文字选择** | **表情回应** |
+| ![文字选择](Duo/Screenshots/dialogue.png) | ![表情回应](Duo/Screenshots/symbol.png) |
+| **支线 · 母慈子孝** | **逆天改命 · 可选辅助** |
+| ![支线位置与触发方式](Duo/Screenshots/side.png) | ![可选的探索和战斗辅助](Duo/Screenshots/assist.png) |
 
-以上为开发期间在 Android 模拟器上截取的下屏画面，点击可查看原图。
+## 功能与验证范围
 
-## 玩法与设置
-
-- **地图**支持缩放、拖动和跟随。金色叹号标主线，青色「支」标支线。轻触标记查看交谈、调查或走近提示。默认隐藏足迹，不标出口和宝箱。
-- **对话**已建立 76 组普通选择和 32 处限时回应的脚本索引，其中 58 处有好感预览。可在「更多 → 探索辅助」分别关闭下屏作答或好感提示。手柄和上屏仍可使用。
-- **队伍**可以查看人物状态、预览装备变化、在自由探索时用药。战斗时下屏显示队伍状态，可切换自动战斗。
-- **攻略**收录 48 节离线提示，覆盖主线、迷宫、结局和部分支线。按需打开，可按地点筛选或续读。
-- **可选辅助**包括快捷存档、移动速度和战斗倍率。建议先保留独立存档。
-
-## 构建前须知
-
-双屏构建入口是 [Duo/Build.ps1](Duo/Build.ps1)。脚本读取玩家自己的游戏目录，在仓库外生成界面图块和剧情索引，并结合上游指定版本的 Android 播放器生成个人安装包。直接用 Unity 打开根项目不会加入双屏功能。
-
-已在 MuMu Android 15 的 960 × 720 虚拟副屏验证部分场景、触控作答及限时回应。尚未在 RP Duo Lite Plus 真机验证手柄焦点、合盖唤醒与长时间运行。自动过场和复杂支线可能缺少标记，地图没有标记不代表剧情已完成。
+- 地图按当前层显示可行走区域与角色朝向。收录 110 条主线条件和 53 条支线规则。标记受队伍、故事阶段及实体是否激活影响，自动过场或复杂分支可能没有标记。
+- 本地索引包含 28 组文字选项和 12 处表情回应，分别有 3 组和 8 处含直接好感变化。普通教学对话最多 10 项，超过 6 项时分两列显示。
+- 离线卷宗 38 节，含主线、迷宫、部分支线与结局。辅助功能包括快速存档、移动速度、物品、资源和战斗倍率。建议保留独立的正常进度。
+- 模拟器抽测了开局、读写存档、地图、行囊、人物、攻略和两种下屏选择。未逐条验证所有任务和战斗辅助，尚未在 RP Duo Lite Plus 实机验证手柄焦点、合盖唤醒和长时间运行。
 
 ## 致谢与许可
 

@@ -22,8 +22,9 @@ public static class DuoAtlas {
             if(scene){
                 if(!System.Text.RegularExpressions.Regex.IsMatch(name,@"^[a-z0-9_-]+\.sce$"))continue;
             }else{
-                if(!System.Text.RegularExpressions.Regex.IsMatch(name,@"^([1-9]|1[01])\.(tga|dds)$|^ui_opt\.tli$"))continue;
-                if(length!=4194348 && length!=1048704 && name!="ui_opt.tli")continue;
+                if(!System.Text.RegularExpressions.Regex.IsMatch(name,@"^([1-9]|1[012])\.(tga|dds)$|^xz_(de|jing|nai|wei|xie|you|yue)0\.tga$|^uiartist\.plug$"))continue;
+                if(char.IsDigit(name[0]) && parent!=0x16c8fce4)continue;
+                if(length!=65580 && length!=2097196 && length!=4194348 && length!=1048704 && name!="uiartist.plug")continue;
             }
             f.Position=start;
             byte[] raw=r.ReadBytes(packed);
@@ -35,16 +36,14 @@ public static class DuoAtlas {
 '@)
 }
 [DuoAtlas]::Read((Join-Path $GameFiles "basedata/basedata.cpk"),$dir,$false)
-foreach ($archive in Get-ChildItem -LiteralPath (Join-Path $GameFiles 'scene') -Filter '*.cpk' -File) {
-    $scenes=Join-Path $Build ('scenes/'+$archive.BaseName.ToLowerInvariant())
-    New-Item -Path $scenes -ItemType Directory -Force | Out-Null
-    [DuoAtlas]::Read($archive.FullName,$scenes,$true)
-}
+$scenes=Join-Path $Build 'scenes/sce'
+New-Item -Path $scenes -ItemType Directory -Force | Out-Null
+[DuoAtlas]::Read((Join-Path $GameFiles 'scene/sce.cpk'),$scenes,$true)
 if (!("DuoSprites" -as [type])) {
     $ref=@("System.Drawing.Common","System.Drawing.Primitives","System.Runtime.InteropServices","System.Collections","System.Drawing","System.Private.Windows.Core","System.Private.Windows.GdiPlus")
     Add-Type -Path "$PSScriptRoot/Atlas.cs" -ReferencedAssemblies $ref -ErrorAction Stop
 }
 $skin=Join-Path $Build "skin"
-$ids=[string[]]@(76,228,245,277,278,297,298,299,300,301,372,401,403,404,405,406,434,436,438,440,441,442,520,521,522,523,526,527,544,545,549,550,551,552)
+$ids=[string[]]@(11,12,13,16,21,109,110,111,112,113,182,194,195,196,197,198,226,227,228,229,230,235,238,241,244,247,250,253,520,527,530,545,700,701,702,703,704,705,706)
 [DuoSprites]::Export($dir,$skin,$ids)
 foreach ($id in $ids) { if (!(Test-Path "$skin/$id.png")) { throw "Missing sprite $id" } }
