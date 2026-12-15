@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static android.view.WindowManager.LayoutParams.*;
 
 public final class Game extends com.unity3d.player.UnityPlayerActivity implements DisplayManager.DisplayListener {
+    final java.util.ArrayList<String> dialogueHistory=new java.util.ArrayList<>();
     static { System.loadLibrary("duo"); }
     static native String tick(int request,int flags,int action,int id,int who,int slot);
     final Handler ui=new Handler(Looper.getMainLooper());
@@ -26,6 +27,7 @@ public final class Game extends com.unity3d.player.UnityPlayerActivity implement
         ui.postDelayed(this::mount,650);
     }
     protected void onPause(){
+        if(panel!=null)panel.mini.cancel();
         foreground=false;getSystemService(DisplayManager.class).unregisterDisplayListener(this);
         unmount();super.onPause();
     }
@@ -33,6 +35,7 @@ public final class Game extends com.unity3d.player.UnityPlayerActivity implement
     public void onDisplayChanged(int id){if(id==display&&panel!=null)panel.invalidate();else if(panel==null)mount();}
     public void onDisplayRemoved(int id){if(id==display){unmount();ui.postDelayed(this::mount,500);}}
     void unmount(){
+        if(panel!=null)panel.mini.leave();
         generation++;pending.set(null);flags=0;request=0;
         try{if(windows!=null&&panel!=null)windows.removeViewImmediate(panel);}catch(Exception ignored){}
         try{if(dialog!=null)dialog.dismiss();}catch(Exception ignored){}
@@ -76,7 +79,7 @@ public final class Game extends com.unity3d.player.UnityPlayerActivity implement
                     ui.post(()->{
                         if(gen!=generation||panel==null)return;
                         try{panel.update(data);}catch(Exception e){Log.w("PalDuo","snapshot",e);panel.alert("状态同步失败");}
-                        if(gen==generation)unity.postDelayed(this,panel.hint!=null?42:request==0?95:240);
+                        if(gen==generation)unity.postDelayed(this,panel.mini.kind!=0?44:panel.hint!=null?42:panel.combat?150:request==0?(panel.cameraUp?48:95):240);
                     });
                 }
             },450);

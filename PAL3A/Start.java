@@ -53,7 +53,7 @@ public final class Start extends Activity {
         enter.setPadding(24,12,24,12);
         enter.getLayoutParams().width=(int)(getResources().getDisplayMetrics().density*274);
         enter.setOnClickListener(v->{if(ready){startActivity(new Intent(this,Game.class));finish();}});
-        row(box,"Pal3.Unity v0.88 · 柒才    /    RP Duo Lite Plus    ·    测试版 02",12,0xffa1bcb3);
+        row(box,"Pal3.Unity v0.88 · 柒才    /    RP Duo Lite Plus    ·    测试版 05",12,0xffa1bcb3);
         new Thread(()->{
             try{prepare();runOnUiThread(()->{
                 ready=true;note.setText("本地资源就绪   ·   首次打开游戏可能需要稍候");

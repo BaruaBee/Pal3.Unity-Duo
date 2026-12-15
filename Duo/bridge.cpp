@@ -20,7 +20,7 @@ using S=std::string;
  X(P,class_get_field_from_name,(P,const char*)) X(P,class_get_method_from_name,(P,const char*,int)) \
  X(P,field_get_value_object,(P,P)) X(void,field_static_get_value,(P,P)) X(void,field_set_value,(P,P,P)) \
  X(P,runtime_invoke,(P,P,P*,P*)) X(P,runtime_invoke_convert_args,(P,P,P*,int,P*)) \
- X(P,object_unbox,(P)) X(P,value_box,(P,P)) X(int,class_value_size,(P,uint32_t*)) \
+ X(P,object_new,(P)) X(P,object_unbox,(P)) X(P,value_box,(P,P)) X(int,class_value_size,(P,uint32_t*)) \
  X(bool,class_is_valuetype,(P)) X(P,class_get_element_class,(P)) X(uint32_t,array_length,(P)) \
  X(int,array_element_size,(P)) X(uint32_t,array_object_header_size,()) X(uint32_t,object_header_size,()) \
  X(size_t,field_get_offset,(P)) X(const uint16_t*,string_chars,(P)) X(int,string_length,(P)) \
@@ -214,6 +214,7 @@ static void battle(S& out,P bm,P session,int flags){
             if(alive&&(flags&8))put(actor,"Hp",1);
             continue;
         }
+        id=val(field(actor,"Definition"),"<Identity>k__BackingField",id);
         if(id<0||id>4||val(init,"Side",-1)!=0)continue;
         Array maxes(field(actor,"Attributes"));
         if(flags&0x400000){
@@ -337,7 +338,11 @@ static void mapData(S& out,P game,P scene,P player,int flags,bool refresh){
     P rot=call(call(entity,"get_Transform"),"get_EulerAngles");
     int px=val(pos,"m_X",val(pos,"x",-1)),py=val(pos,"m_Y",val(pos,"y",-1));
     if(px<0||py<0||px>=w||py>=h)return;
-    row(out,"M",key,title.empty()?key:title,w,h,px,py,int(real(rot,"y")),z);
+    // Tile X points opposite Unity X. Camera forward at yaw 0 is down on the fixed map.
+    P cam=call(field(field(game,"_cameraManager"),"_cameraTransform"),"get_EulerAngles");
+    float angle=real(cam,"y");
+    int heading=cam&&isfinite(angle)?int(lround(angle*10)):-1;
+    row(out,"M",key,title.empty()?key:title,w,h,px,py,int(real(rot,"y")),z,heading);
     bool rebuild=key!=lastGrid||refresh||++gridAge>100;
     if(rebuild){
         Array tiles(field(layer,"Tiles"));
@@ -418,6 +423,8 @@ static void travel(P game,P progress,int flags,bool active){
     if(flags&32)effects|=16;
     put(data,"ActiveFieldEffects",effects);put(data,"FieldExperienceBoostRemaining",max(remaining,1.5f));
 }
+#include "MiniPanel.h"
+#include "Companion.h"
 static S poll(int page,int flags,int action,int id,int who,int slot){
     if(!init())return "W\t等待游戏引擎\n";
     P root=findField(class_get_parent(mainClass),"_instance"),game=nullptr;
@@ -431,6 +438,13 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
     bool active=state==1&&scene&&inv&&progress&&team&&num(call(player,"IsPlayerInputEnabled"))&&num(call(player,"IsPlayerActorControlEnabled"))&&!session;
     bool fighting=session&&state==4;
     S out;
+    if(!fighting&&duoMini(out,game,action,id,who,slot)){
+        questionKey.clear();
+        return out;
+    }
+    companion(out,game,scene,player,inv,progress,team,session,page,action,id,who,slot,active,fighting,state);
+    if(action==12)action=0;
+    if(action==11)action=0; // A closed screen must not receive stale input.
     if(action==7&&fighting){bool on=id!=0;call(bm,"SetAutomaticBattle",{&on});}
     else if(action>0&&action!=9){
         S result="当前不可操作";

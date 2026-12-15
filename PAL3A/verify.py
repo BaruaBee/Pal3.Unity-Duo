@@ -15,7 +15,7 @@ with zipfile.ZipFile(apk) as z:
     assert 'org.rpduo.pal3ax'.encode('utf-16le') in z.read('AndroidManifest.xml')
     check_display_text(z.read(METADATA))
     dex=z.read('classes2.dex')
-    for name in ['Start','Game','Panel']:assert ('Lduo/'+name+';').encode() in dex
+    for name in ['Start','Game','Panel','MiniPanel','Companion']:assert ('Lduo/'+name+';').encode() in dex
     art=Path(__file__).with_name('Art.ps1').read_text(encoding='utf8')
     ids=re.search(r'\$ids=.*?@\(([0-9,]+)\)',art).group(1).split(',')
     for idx in ids:
@@ -56,7 +56,17 @@ with zipfile.ZipFile(apk) as z:
     print(f'Checked {len(events)} story conditions and {len(book)} guide entries')
     lib=z.read('lib/arm64-v8a/libil2cpp.so')
     own=z.read('lib/arm64-v8a/libduo.so')
-    assert b'Java_duo_Game_tick' in own and b'TestScreen' not in own
+    assert b'minitest' not in dex and b'MiniTest' not in own
+    assert b'Java_duo_Game_tick' in own
+    assert all(key in own for key in [b'_pageText',b'FormationRules',b'CanCoAttack',b'GetSkills',
+        b'_nativeTradeScrollContext', b'ActorEnablePlayerControlCommand', b'CorpsePercent'])
+    assert b'marks:' in dex and b'dialogueHistory' in dex
+    assert b'_cameraTransform' in own and b'cameraUp' in dex
+    assert b'mapMode' not in dex
+    assert b'ghostChart' in dex and b'snowX' in dex
+    assert b'_miniGameHost' in own and b'get_CanAcceptInput' in own
+    assert b'PixelCopy' in dex and b'MiniPanel' in dex
+    assert all(key in own for key in [b'_nativeGhostRound',b'PrimaryFromButton']) and b'TestScreen' not in own
     assert all(name.encode() in own for name in ['母慈子孝','小雷公','无盐女','玉红草','_selectionOwner','_miniGameHost'])
     funcs=re.findall(rb'X\(\w+\*?,(\w+),',Path(__file__).with_name('bridge.cpp').read_bytes())
     for name in funcs:assert b'il2cpp_'+name+b'\0' in lib,name
@@ -67,5 +77,5 @@ with zipfile.ZipFile(apk) as z:
         assert (root/name).stat().st_size==int(size)
         assert digest((root/name).open('rb'))==sha,name
         assert digest(z.open('assets/duodata/'+name))==sha,name
-    print(f'Checked {len(index)} local files, {len(funcs)} runtime APIs, 3 Android entry classes')
+    print(f'Checked {len(index)} local files, {len(funcs)} runtime APIs, 5 Android classes')
 print(apk.name,apk.stat().st_size,digest(apk.open('rb')))

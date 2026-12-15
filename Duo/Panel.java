@@ -58,6 +58,16 @@ final class Panel extends View {
     int mw,mh,x,y,yaw,layer;
     float scale,ox,oy,zoom=1,dx,dy,rx,ry,downX,downY,unit,cx,cy;
     Bitmap terrain;
+    boolean cameraUp;
+    int heading=-1;
+    float rotation;
+    long mapTime;
+    final Matrix mapTurn=new Matrix();
+    final float[] markerXY=new float[2],playerXY=new float[2];
+    void changeMapDirection(){
+        cameraUp=!cameraUp;mapTime=0;
+        prefs.edit().putBoolean("cameraUp",cameraUp).apply();
+    }
     final HashSet<String> events=new HashSet<>();
     final ArrayList<String[]> chapters=new ArrayList<>();
     final HashMap<String,String[]> choices=new HashMap<>();
@@ -100,21 +110,24 @@ final class Panel extends View {
     final ArrayList<Point> trail=new ArrayList<>();
     long downAt;
     int page(){return game.request;}
+    final MiniPanel mini;
+    final Companion extra;
     Panel(Context ctx,Game g){
-        super(ctx);game=g;prefs=g.getSharedPreferences("duo",0);
+        super(ctx);game=g;mini=new MiniPanel(this);extra=new Companion(this);prefs=g.getSharedPreferences("duo",0);
         loadTable("events",false);loadTable("guide",true);loadTable("choices",false);
         paint.setTypeface(Typeface.createFromAsset(g.getAssets(),"duoskin/kai.ttf"));
+        cameraUp=prefs.getBoolean("cameraUp",false);
         prefsBits=prefs.getInt("storyView4",prefs.getInt("storyView",1|16)&25 | 2 | 4);
         if(prefs.getBoolean("touchChoices",true))prefsBits|=32;
         flags=prefs.getInt("optional",0)&128;
         game.flags=flags;setBackgroundColor(BG);
         pinch=new ScaleGestureDetector(ctx,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
             public boolean onScale(ScaleGestureDetector detector){
-                if(hint!=null||page()!=0||combat||confirm!=null)return false;
+                if(!extra.mapReady())return false;
                 float before=zoom;zoom=Math.min(8,Math.max(1,zoom*detector.getScaleFactor()));
                 float ratio=zoom/before;
                 dx=dx*ratio+(1-ratio)*((detector.getFocusX()-ox)/scale-400);
-                dy=dy*ratio+(1-ratio)*((detector.getFocusY()-oy)/scale-263);
+                dy=dy*ratio+(1-ratio)*((detector.getFocusY()-oy)/scale-291);
                 if(zoom==1){dx=dy=0;}
                 pinching=true;invalidate();return true;
             }
@@ -127,12 +140,15 @@ final class Panel extends View {
         if(!game.pending.compareAndSet(null,new int[]{op,id,who,where}))alert("正在同步，请稍候");
     }
     void update(String text){
+        if(mini.accept(text)){extra.reset();return;}
         if(text==null||text.isEmpty())return;
+        extra.begin();
         hint=null;ticket=0;party.clear();items.clear();favors.clear();enemies.clear();
         for(String[] a:equipment)Arrays.fill(a,null);
         boolean mapped=false;int old=state;
         for(String line:text.split("\n")){
             String[] r=line.split("\t",-1);
+            if(r[0].startsWith("X")){extra.record(r);continue;}
             switch(r[0]){
                 case "W":waiting=r[1];state=-1;canAct=false;combat=false;break;
                 case "R":alert(r[1]);break;
@@ -142,9 +158,9 @@ final class Panel extends View {
                     mapped=true;
                     area=r[1].split("\\.")[0].toLowerCase(Locale.ROOT);
                     if(!room.equals(r[1])||mw!=i(r,3)||mh!=i(r,4)){
-                        room=r[1];trail.clear();terrain=null;markers.clear();zoom=1;dx=dy=0;
+                        room=r[1];mapTime=0;trail.clear();terrain=null;markers.clear();zoom=1;dx=dy=0;
                     }
-                    place=r[2];mw=i(r,3);mh=i(r,4);x=i(r,5);y=i(r,6);yaw=i(r,7);layer=i(r,8);
+                    place=r[2];mw=i(r,3);mh=i(r,4);x=i(r,5);y=i(r,6);yaw=i(r,7);layer=i(r,8);heading=r.length>9?i(r,9):-1;
                     if(trail.isEmpty()||!trail.get(trail.size()-1).equals(x,y))trail.add(new Point(x,y));
                     if(trail.size()>4000)trail.remove(0);
                     break;
@@ -201,11 +217,11 @@ final class Panel extends View {
         if(page()==0&&!mapped){place="";}
         if(state!=1)area="";
         if(!party.isEmpty()&&member()==null&&!(actor==-1&&page()==1&&selected>0&&slot<0))actor=i(party.get(0),1);
-        invalidate();
+        extra.finish();invalidate();
     }
     String signed(int n){return n>0?"+"+n:""+n;}
     String[] member(){for(String[] a:party)if(i(a,1)==actor)return a;return null;}
-    void page(int p){if(p!=page()){items.clear();offset=0;}game.request=p;selected=0;menu=0;delta="";confirm=null;invalidate();}
+    void page(int p){extra.reset();if(p!=page()){items.clear();offset=0;}game.request=p;selected=0;menu=0;delta="";confirm=null;invalidate();}
     void rect(Canvas c,float x,float y,float w,float h,int color){
         paint.setStyle(Paint.Style.FILL);paint.setColor(color);c.drawRect(x,y,x+w,y+h,paint);
     }
@@ -264,6 +280,7 @@ final class Panel extends View {
         c.save();c.translate(ox,oy);c.scale(scale,scale);hits.clear();tasks.clear();
         sprite(c,278,0,0,800,600,255);
         rect(c,0,0,800,600,0x63001d25);
+        if(mini.kind!=0){mini.draw(c);c.restore();return;}
         shownTicket=ticket;
         if(hint!=null&&!combat){
             showHint(c);c.restore();return;
@@ -274,12 +291,15 @@ final class Panel extends View {
             rect(c,12,6,776,60,0x72001b24);
             if(page()!=0||combat)panelFrame(c);
         }
-        if(combat)fight(c);
+        if(extra.shop!=null&&!combat){extra.comparison(c);c.restore();return;}
+        if(extra.historyOpen)extra.memories(c);
+        else if(combat)fight(c);
         else if(page()==0)map(c);
         else if(page()==1||page()==4)bag(c);
         else if(page()==2)stats(c);
         else more(c);
         if(!combat)navigation(c);
+        if(extra.selecting&&page()==0&&!combat)extra.leaders(c);
         if(confirm!=null){
             hits.clear();tasks.clear();c.drawColor(0xb0001012);sprite(c,228,76,168,648,274,255);
             label(c,prompt,400,241,24,GOLD,true);
@@ -351,11 +371,13 @@ final class Panel extends View {
         return point[4].equals("交谈")?"与任务人物交谈":point[4].equals("走近")?"走近触发剧情":"调查任务物品";
     }
     void drawTask(Canvas c,String[] p){
-        float a=sx(i(p,2)),b=sy(i(p,3));
+        markerXY[0]=sx(i(p,2));markerXY[1]=sy(i(p,3));
+        mapTurn.mapPoints(markerXY);
+        float a=markerXY[0],b=markerXY[1];
         if(a<28||a>772||b<76||b>507)return;
         float u=Math.max(50,Math.min(750,a));
         float v=Math.max(98,Math.min(485,b-26));
-        if(Math.hypot(u-sx(x),v-sy(y))<39)v=b<431?b+34:b-44;
+        if(Math.hypot(u-playerXY[0],v-playerXY[1])<39)v=b<431?b+34:b-44;
         boolean side=!p[5].isEmpty();
         int rim=side?JADE:GOLD;
         paint.setColor(0xff603407);paint.setStrokeWidth(5);c.drawLine(u,v,a,b,paint);
@@ -371,17 +393,37 @@ final class Panel extends View {
         if(place.isEmpty()){idle(c);return;}
         int main=0,side=0;
         for(String[] m:markers)if(visible(m)){if(m[5].isEmpty())main++;else side++;}
-        label(c,clip(place,13),40,35,Math.min(28,360f/Math.max(1,place.length())),GOLD,false);
-        String summary=(prefsBits&3)==0?"任务标记已关":main+side==0?"本层暂无已识别任务点":
+        label(c,clip(place,12),24,35,Math.min(27,272f/Math.max(1,place.length())),GOLD,false);
+        String summary=(prefsBits&3)==0?"任务标记已关":main+side==0?"本层暂无任务标记":
             (main>0?"主线 "+main:"")+(main*side>0?"   ":"")+(side>0?"支线 "+side:"");
-        label(c,summary,538,35,22,main>0?GOLD:side>0?JADE:QUIET,true);
+        if(extra.mask!=0&&canAct)extra.leaderButton(c);
+        else label(c,summary,405,35,20,main>0?GOLD:side>0?JADE:QUIET,true);
+        button(c,cameraUp?"跟随镜头":"固定朝向",530,8,145,55,cameraUp,this::changeMapDirection);
         button(c,"归位",684,8,101,55,false,()->{dx=dy=0;zoom=1;});
         sprite(c,372,-12,67,824,455,255);
         c.save();c.clipRect(28,76,772,507);
         rect(c,28,76,744,431,0x46fff0bd);
-        unit=Math.min(736f/mw,408f/mh)*zoom;
+        float target=cameraUp&&heading>=0?180-heading*.1f:0;
+        long now=SystemClock.uptimeMillis();
+        float delta=(target-rotation+540)%360-180;
+        if(!cameraUp||mapTime==0||now-mapTime>300||Math.abs(delta)<.3f)rotation=target;
+        else{
+            rotation+=delta*Math.min(1,(now-mapTime)/44f);
+            if(rotation>180)rotation-=360;
+            if(rotation<-180)rotation+=360;
+            postInvalidateOnAnimation();
+        }
+        mapTime=now;
+        mapTurn.setRotate(rotation,400+dx,291+dy);
+        float cos=(float)Math.abs(Math.cos(Math.toRadians(rotation))),sin=(float)Math.abs(Math.sin(Math.toRadians(rotation)));
+        float fit=Math.min(736f/(cos*mw+sin*mh),408f/(sin*mw+cos*mh));
+        // Blend into a constant zoom scale so turning does not pump the close-up.
+        float blend=Math.min(1,zoom-1);
+        unit=zoom*(fit+blend*(Math.min(736f/mw,408f/mh)-fit));
         cx=400-(zoom>1&&((prefsBits&16)!=0)?x+.5f:mw*.5f)*unit+dx;
         cy=291-(zoom>1&&((prefsBits&16)!=0)?y+.5f:mh*.5f)*unit+dy;
+        playerXY[0]=sx(x);playerXY[1]=sy(y);mapTurn.mapPoints(playerXY);
+        c.save();c.concat(mapTurn);
         if(terrain!=null)c.drawBitmap(terrain,null,new RectF(cx,cy,cx+mw*unit,cy+mh*unit),null);
         if((prefsBits&8)!=0){
             paint.setColor(0xffffcf7a);paint.setStrokeWidth(3.4f);paint.setStrokeCap(Paint.Cap.ROUND);
@@ -389,8 +431,10 @@ final class Panel extends View {
             for(Point p:trail){if(last!=null&&Math.abs(p.x-last.x)+Math.abs(p.y-last.y)<9)c.drawLine(sx(last.x),sy(last.y),sx(p.x),sy(p.y),paint);last=p;}
             paint.setStrokeCap(Paint.Cap.BUTT);
         }
+        c.restore();
+        extra.pins(c);
         for(String[] p:markers)if(visible(p))drawTask(c,p);
-        c.save();c.translate(sx(x),sy(y));c.rotate(180+yaw);
+        c.save();c.translate(playerXY[0],playerXY[1]);c.rotate(180+yaw+rotation);
         Path arrow=new Path();arrow.moveTo(0,-17);arrow.lineTo(12,13);arrow.lineTo(0,8);arrow.lineTo(-12,13);arrow.close();
         paint.setColor(0xfffff0c5);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(4);c.drawPath(arrow,paint);
         paint.setStyle(Paint.Style.FILL);paint.setColor(0xffc43822);c.drawPath(arrow,paint);c.restore();c.restore();
@@ -450,7 +494,9 @@ final class Panel extends View {
     }
     void stats(Canvas c){
         String[] a=member();if(state!=1||a==null){idle(c);return;}
-        int j=0;for(String[] p:party){int id=i(p,1);person(c,id,18+j++*154,6,144,57,()->actor=id);}
+        int j=0;for(String[] p:party){int id=i(p,1);person(c,id,10+j++*124,6,119,57,()->actor=id);}
+        button(c,extra.spells?"人物":"仙术",639,6,148,57,extra.spells,()->{extra.spells=!extra.spells;extra.offset=0;extra.version++;});
+        if(extra.spells){extra.spells(c);return;}
         if(actor<portraits.length)sprite(c,portraits[actor],28,91,178,401,255);
         label(c,a[2]+"   等级 "+a[3],235,118,28,GOLD,false);label(c,"经验  "+a[14],661,118,22,QUIET,true);
         bar(c,"精",235,170,204,i(a,4),i(a,5),RED);bar(c,"气",235,217,204,i(a,6),i(a,7),GOLD);
@@ -520,7 +566,7 @@ final class Panel extends View {
         if(menu==8){guide(c);return;}
         if(menu==0){
             label(c,"更多",55,36,29,GOLD,false);
-            label(c,money+" 文",359,36,22,INK,true);
+            label(c,money+" 文",229,36,20,INK,true);extra.historyButton(c);
             button(c,"攻略卷宗",531,7,248,56,true,this::openBook);
             String[] labels={"探索辅助","逆天改命","快捷存档","上屏菜单","好感度","操作说明"};
             int[] icons={549,551,522,550,527,523};
@@ -546,7 +592,7 @@ final class Panel extends View {
                 });
             }
             button(c,"清除本层足迹",16,333,377,72,false,trail::clear);
-            label(c,"金色主线 · 青色支线",592,369,23,GOLD,true);
+            button(c,cameraUp?"地图 · 跟随镜头":"地图 · 固定朝向",407,333,377,72,cameraUp,this::changeMapDirection);
             label(c,"关闭好感提示后，仍可轻触下屏选项。",400,437,23,INK,true);
             label(c,"上屏与手柄操作始终可用。",400,479,22,QUIET,true);
         }else if(menu==2){
@@ -581,13 +627,13 @@ final class Panel extends View {
             button(c,"隐藏好感度",202,365,396,78,false,()->{flag(128);menu=0;});
         }else{
             label(c,"操作说明",24,36,28,GOLD,false);
-            String[] tips={"双指缩放，单指拖动，点归位恢复全图。","长按底栏保存下屏截图。","金色叹号为主线，青色「支」为支线。","自动过场、其他场景和未识别的任务不会标出。","更多中的攻略卷宗可按地点查阅，自动记住上次章节。","按 R3 切换上屏小地图，按 Select 打开菜单。","修改器可能影响体验，建议先保留独立存档。"};
+            String[] tips={"双指缩放，单指拖动，长按地图标记，轻点标记删除。","长按底栏保存下屏截图。","金色叹号为主线，青色「支」为支线。","自动过场、其他场景和未识别的任务不会标出。","更多中的攻略卷宗可按地点查阅，自动记住上次章节。","按 R3 切换上屏小地图，按 Select 打开菜单。","修改器可能影响体验，建议先保留独立存档。"};
             for(int j=0;j<tips.length;j++)label(c,tips[j],30,110+j*54,23,INK,false);
         }
     }
     String favorText(){String s="";for(String[] t:favors)s+=names[i(t,1)]+" "+t[2]+"   ";return s.isEmpty()?"进入自由探索后显示":s;}
     void fight(Canvas c){
-        header(c,"战况","精   /   气   /   神");
+        if(extra.fight(c))return;
         int j=0;for(String[] t:enemies){
             int y=86+j++*79;tablet(c,16,y,768,70,false,436);
             int id=i(t,1);
@@ -595,7 +641,7 @@ final class Panel extends View {
             label(c,names[id],84,y+35,23,GOLD,false);
             for(int k=0;k<3;k++){
                 int a=i(t,2+k*2),b=i(t,3+k*2);int x=157+k*207;
-                label(c,a+" / "+b,x+83,y+23,20,INK,true);
+                label(c,"精气神".substring(k,k+1)+" "+a+" / "+b,x+83,y+23,19,INK,true);
                 rect(c,x,y+47,165,8,BG);
                 if(b>0)rect(c,x,y+47,165*Math.min(1,a/(float)b),8,new int[]{RED,GOLD,JADE}[k]);
             }
@@ -622,19 +668,22 @@ final class Panel extends View {
     }
     public boolean onTouchEvent(MotionEvent e){
         if(scale<=0)return true;
+        if(mini.kind!=0)return mini.touch(e,(e.getX()-ox)/scale,(e.getY()-oy)/scale);
         pinch.onTouchEvent(e);float a=(e.getX()-ox)/scale,b=(e.getY()-oy)/scale;
         switch(e.getActionMasked()){
             case MotionEvent.ACTION_DOWN:
+                extra.down(a,b);
                 downTicket=(ticket!=shownTicket||SystemClock.uptimeMillis()<ignoreUntil)?-1:ticket;
                 pinching=dragging=false;downX=a;downY=b;rx=dx;ry=dy;downAt=e.getEventTime();break;
             case MotionEvent.ACTION_POINTER_DOWN:pinching=true;break;
             case MotionEvent.ACTION_MOVE:
                 if(Math.hypot(a-downX,b-downY)>12)dragging=true;
-                if(hint==null&&!pinching&&dragging&&page()==0&&confirm==null&&!combat&&downY>70&&downY<515){
+                if(extra.mapReady()&&!pinching&&dragging&&downY>70&&downY<515){
                     dx=rx+a-downX;dy=ry+b-downY;invalidate();
                 }break;
             case MotionEvent.ACTION_UP:
                 if(pinching||dragging||downTicket!=ticket||shownTicket!=ticket)break;
+                if(extra.pressed!=extra.version||extra.hold(e.getEventTime()-downAt))break;
                 if(!combat&&confirm==null&&downY>=526&&b>=526&&e.getEventTime()-downAt>650){
                     capture();return true;
                 }

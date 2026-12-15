@@ -27,13 +27,13 @@ if (!$ReuseData) {
  Assert-Result
 }
 if (!$ReuseNative) {
- & "$NdkBin/clang++.exe" --target=aarch64-linux-android26 -std=c++17 -shared -fPIC -O2 -static-libstdc++ '-Wl,-z,max-page-size=16384' -Wall -I "$Build" "$PSScriptRoot/bridge.cpp" -o "$Build/libduo.so" -llog -ldl
+ & "$NdkBin/clang++.exe" --target=aarch64-linux-android26 -std=c++17 -shared -fPIC -O2 -static-libstdc++ '-Wl,-z,max-page-size=16384' -Wall -I "$Build" -I "$PSScriptRoot/../DuoShared" "$PSScriptRoot/bridge.cpp" -o "$Build/libduo.so" -llog -ldl
  Assert-Result
 }
 Copy-Item "$PSScriptRoot/UnityPlayerActivity.stub" "$Build/UnityPlayerActivity.java" -Force
 & "$jdk/javac.exe" --release 8 -classpath "$AndroidJar" -d "$Build/stub" "$Build/UnityPlayerActivity.java"
 Assert-Result
-& "$jdk/javac.exe" --release 8 -encoding UTF-8 -classpath "$AndroidJar;$Build/stub" -d $classes "$PSScriptRoot/Start.java" "$PSScriptRoot/Game.java" "$PSScriptRoot/Panel.java"
+& "$jdk/javac.exe" --release 8 -encoding UTF-8 -classpath "$AndroidJar;$Build/stub" -d $classes "$PSScriptRoot/Start.java" "$PSScriptRoot/Game.java" "$PSScriptRoot/Panel.java" "$PSScriptRoot/../DuoShared/MiniPanel.java" "$PSScriptRoot/../DuoShared/Companion.java"
 Assert-Result
 & "$jdk/jar.exe" "-J-Djava.io.tmpdir=$Build" cf "$Build/ui.jar" -C $classes duo
 Assert-Result
