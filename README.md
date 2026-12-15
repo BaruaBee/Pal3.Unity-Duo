@@ -2,20 +2,22 @@
 
 上屏用手柄探索和战斗，下屏查看地图、整理行囊。遇到剧情选择时，轻触下屏就能作答。《问情篇》还支持表情回应和好感预览。
 
-| 游戏 | Android ARM64 | 源码分支 | 本地构建 |
+| 游戏 | Android ARM64 | 源码 | 本地构建 |
 | --- | --- | --- | --- |
-| [仙剑奇侠传三](https://github.com/BaruaBee/Pal3.Unity-Duo/tree/rp-duo) | 测试版 06 | [`rp-duo`](https://github.com/BaruaBee/Pal3.Unity-Duo/tree/rp-duo/Duo) | [正传构建与安装](https://github.com/BaruaBee/Pal3.Unity-Duo/blob/rp-duo/Duo/README.md) |
-| [仙剑奇侠传三外传 · 问情篇](https://github.com/BaruaBee/Pal3.Unity-Duo/tree/rp-duo-pal3a) | 测试版 02 | [`rp-duo-pal3a`](https://github.com/BaruaBee/Pal3.Unity-Duo/tree/rp-duo-pal3a/Duo) | [问情篇构建与安装](https://github.com/BaruaBee/Pal3.Unity-Duo/blob/rp-duo-pal3a/Duo/README.md) |
+| 仙剑奇侠传三 | 测试版 06 | [Duo/](Duo/) | [正传构建与安装](Duo/README.md) |
+| 仙剑奇侠传三外传 · 问情篇 | 测试版 02 | [PAL3A/](PAL3A/) | [问情篇构建与安装](PAL3A/README.md#本地构建) |
 
-两作基于 [Pal3.Unity v0.88](https://github.com/0x7c13/Pal3.Unity/tree/v0.88)，可同时安装，存档独立。**仓库不提供游戏本体、原版数据包或整合 APK。** 请自备对应的 Steam 版游戏，按上表选择分支。两作的播放器、游戏数据和构建目录请分开使用。
+[下载两作源码](https://github.com/BaruaBee/Pal3.Unity-Duo/archive/refs/heads/rp-duo.zip) 后解压，在同一个项目根目录运行 `./Duo/Build.ps1` 或 `./PAL3A/Build.ps1`。具体参数见上表。已有仓库的用户更新默认分支 `rp-duo` 即可。
+
+两作共用 [Pal3.Unity v0.88](https://github.com/0x7c13/Pal3.Unity/tree/v0.88) 工程，可同时安装，存档独立。**仓库不提供游戏本体、原版数据包或整合 APK。** 请自备对应的 Steam 版游戏。两作的播放器、游戏数据和构建目录请分开使用。
 
 ## 问情篇 · 双屏实测
 
 | 唐家堡 · 点选主线触发点 | 母慈子孝 · 查看好感变化并选择表情 |
 | :---: | :---: |
-| [![唐家堡上下屏地图联动](https://raw.githubusercontent.com/BaruaBee/Pal3.Unity-Duo/rp-duo-pal3a/Duo/Screenshots/duo-explore.png)](https://github.com/BaruaBee/Pal3.Unity-Duo/tree/rp-duo-pal3a) | [![支线剧情中的下屏表情选择](https://raw.githubusercontent.com/BaruaBee/Pal3.Unity-Duo/rp-duo-pal3a/Duo/Screenshots/duo-symbol.png)](https://github.com/BaruaBee/Pal3.Unity-Duo/tree/rp-duo-pal3a) |
+| [![唐家堡上下屏地图联动](PAL3A/Screenshots/duo-explore.png)](PAL3A/Screenshots/duo-explore.png) | [![支线剧情中的下屏表情选择](PAL3A/Screenshots/duo-symbol.png)](PAL3A/Screenshots/duo-symbol.png) |
 
-[查看问情篇的文字选择、人物、行囊、支线与攻略截图](https://github.com/BaruaBee/Pal3.Unity-Duo/tree/rp-duo-pal3a#下屏细节) · [Steam 版问情篇](https://store.steampowered.com/app/1536080/)
+[查看问情篇的文字选择、人物、行囊、支线与攻略截图](PAL3A/README.md#双屏实测) · [Steam 版问情篇](https://store.steampowered.com/app/1536080/)
 
 截图来自 Android 模拟器，表情场景使用调试构建。新版已移除画面顶部的加群和关注提示，部分截图仍显示旧版运行信息。
 
