@@ -8,7 +8,15 @@
 
 [构建与安装](Duo/README.md) · [双屏源码](Duo/) · [上游中文说明](README.upstream.md) · [Upstream English README](README.en-US.md)
 
-## 下屏实测
+## 双屏实测
+
+| 渝州探索 · 下屏点选任务标记 | 城隍庙对话 · 下屏查看好感变化并作答 |
+| :---: | :---: |
+| [![上屏景天在赵文昌身旁，下屏地图标出位置并提示与赵文昌交谈](Duo/Screenshots/duo-explore.png)](Duo/Screenshots/duo-explore.png) | [![上屏显示剧情选项，下屏逐项显示回答对好感度的影响](Duo/Screenshots/duo-choice.png)](Duo/Screenshots/duo-choice.png) |
+
+两组画面均来自测试版 05 在 Android 模拟器上运行的测试存档。每组将同一场景的上屏（1280 × 720）和下屏（960 × 720）截图按原比例上下排列。点击图片可放大查看。
+
+## 下屏细节
 
 | 剧情对话 · 点选回答与好感预览 | 探索地图 · 支线标记与触发方式 |
 | :---: | :---: |
