@@ -1,0 +1,23 @@
+# Only publish the Duo sources, documentation and selected panel captures.
+/*
+!/.gitignore
+!/README.md
+!/Art.ps1
+!/Atlas.cs
+!/bridge.cpp
+!/Build.ps1
+!/choices.py
+!/events.py
+!/Game.java
+!/guide.tsv
+!/pack.py
+!/Panel.java
+!/Start.java
+!/UnityPlayerActivity.stub
+!/verify.py
+!/Screenshots/
+/Screenshots/*
+!/Screenshots/dialogue.png
+!/Screenshots/map.png
+!/Screenshots/bag.png
+!/Screenshots/guide.png

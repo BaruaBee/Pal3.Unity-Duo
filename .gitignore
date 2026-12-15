@@ -94,3 +94,21 @@ crashlytics-build.properties
 /Tools/**/bin/
 /Tools/**/obj/
 /Tools/**/TestResults/
+
+# Personal PAL3 content, local packages, saves and signing material
+*.cpk
+*.sce
+*.scn
+*.arc
+*.save
+*.apk
+*.aab
+*.p12
+*.jks
+*.keystore
+*.pass
+__pycache__/
+*.pyc
+/duo-build/
+/PAL3/
+/DuoScreens/
