@@ -1,6 +1,15 @@
-# 仙剑三外传 · 问情篇 · 双屏 / RP Duo Lite Plus 测试版 01
+# 仙剑三外传 · 问情篇 · 双屏 / RP Duo Lite Plus 测试版 02
 
-基于 [Pal3.Unity v0.88](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.88) 的 Android ARM64 本地适配。独立应用 ID 为 `org.rpduo.pal3ax`。原工程源码保留在上一层目录。本目录是额外的构建入口，直接使用 Unity 打开上层工程将只构建原始复刻版。
+基于 [Pal3.Unity v0.88](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.88) 的 Android ARM64 本地适配。独立应用 ID 为 `org.rpduo.pal3ax`。上层 Unity 工程同步了显示文案修改。双屏功能通过本目录的构建入口打包。
+
+本版从运行信息和简繁体彩蛋对话中移除了加群及关注邀请，启动页保留复刻版作者署名。在「游戏设置 → 游戏 → 运行信息显示」选择「关闭」可隐藏整行。使用预编译播放器时，pack.py 在本地更新四条显示文本，保留字符串编号和其余资源。首次升级请勿使用 -ReuseData。
+
+## 获取源码
+
+```sh
+git clone --single-branch --branch rp-duo-pal3a https://github.com/BaruaBee/Pal3.Unity-Duo.git Pal3ADuo
+cd Pal3ADuo
+```
 
 ## 准备文件
 
@@ -16,7 +25,7 @@
 $game = 'E:/Games/PAL3A'
 $player = 'E:/LocalBuild/PAL3A_v0.88_Android.apk'
 $build = 'E:/LocalBuild/duo-pal3a'
-$apk = 'E:/LocalBuild/PAL3A-Duo-v01-arm64.apk'
+$apk = 'E:/LocalBuild/PAL3A-Duo-v02-arm64.apk'
 $sdk = $env:ANDROID_HOME
 
 ./Duo/Build.ps1 `
@@ -44,7 +53,7 @@ python ./Duo/verify.py $apk $game
 
 ## 适配说明
 
-- 基于上游 PAL3A v0.88。应用版本名 0.88.1，versionCode 88001。构建目录需和本篇分开。更换播放器或游戏数据后完整构建，更新支线或表情规则后重新编译原生库。
+- 基于上游 PAL3A v0.88。应用版本名 0.88.2，versionCode 88002。构建目录需和本篇分开。更换播放器或游戏数据后完整构建，更新支线或表情规则后重新编译原生库。
 - Art.ps1 与 Atlas.cs 读取本机 UIArtist.plug、TGA 图集以及 7 张表情。pack.py 只收录指定目录的 CPK、snd 下的 WAV 和运行资源，不读 PC 存档。场景和声音等文件压缩存放，首次解包按 SHA-256 校验。
 - events.py 和 choices.py 解析 scene/sce.cpk 的 1,928 段脚本。主线收录 103 个脚本的 110 条阶段检查。支线收录 53 条判定，考虑队伍、物品、金钱和阶段。场景文件中有 83 个主线脚本、52 个支线脚本可找到直接引用。引用可能是未激活实体，脚本也会动态改绑，数字不代表任务总数。
 - 普通选项采用指令 65，表情采用 185。构建时按脚本、指令位置和左右顺序索引，分别按 0 起始和 1 起始跟踪分支。只展示直接好感增量，不推断后续任务奖励。自动剧情、从地图上先唤醒哪位同伴等没有点击框的情况，参见攻略。

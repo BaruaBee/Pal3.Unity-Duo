@@ -22,8 +22,7 @@ namespace Pal3.Game.Script.Patcher
                                               "免费开源且支持全平台(Win/Mac/Linux/iOS/Android)。" +
                                               "如果您是花钱得到的，那么恭喜您成为盗版游戏的受害者。" +
                                               "当前仍在进行完整流程和多平台验收，欢迎反馈遇到的问题。" +
-                                              "也欢迎加入Q群与作者联系或下载最新版：\\i252315306\\r，" +
-                                              "您也可以在B站关注Up主\\i@柒才\\r获取最新开发信息！另外，全平台都支持手柄哦~")
+                                              "另外，全平台都支持手柄哦~")
             },
             {
                 $"{950}_{PalScriptType.Scene}_{4036}_ 蜀中第一丐_{0}_{typeof(DialogueRenderTextCommand)}",
@@ -31,8 +30,7 @@ namespace Pal3.Game.Script.Patcher
                                               "免費開源且支持全平台(Win/Mac/Linux/iOS/Android)。" +
                                               "如果您是花錢得到的，那麼恭喜您成為盜版遊戲的受害者。" +
                                               "目前仍在進行完整流程和多平台驗收，歡迎回饋遇到的問題。" +
-                                              "也歡迎加入Q群與作者聯絡或下載最新版：\\i252315306\\r，" +
-                                              "您也可以在B站關注Up主\\i@柒才\\r獲取最新開發信息！另外，全平台都支持摇杆哦~")
+                                              "另外，全平台都支持摇杆哦~")
             },
             {
                 $"{936}_{PalScriptType.Scene}_{2002}_王蓬絮_{3648}_{typeof(PlaySfxCommand)}",

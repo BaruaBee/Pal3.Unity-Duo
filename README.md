@@ -1,10 +1,16 @@
 # 仙剑三外传 · 问情篇 · 双屏版
 
-**RP Duo Lite Plus · Android ARM64 · 测试版 01**
+**RP Duo Lite Plus · Android ARM64 · 测试版 02**
+
+[返回双屏项目首页](https://github.com/BaruaBee/Pal3.Unity-Duo) · [正传构建与安装](https://github.com/BaruaBee/Pal3.Unity-Duo/blob/rp-duo/Duo/README.md)
+
+当前分支为 `rp-duo-pal3a`，请使用问情篇专用播放器和游戏目录。两作可以同时安装，存档独立。
+
+本版已移除画面顶部的加群和关注提示。部分截图来自上一版，运行信息以新版为准。
 
 上屏用手柄探索，随时在下屏看地图、查看队伍、整理行囊。遇到剧情选择，轻触回答或表情即可继续。可在「更多 → 探索辅助」单独关闭好感预览。
 
-本工程由仙剑三双屏版独立适配，基于 [Pal3.Unity v0.88](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.88) 的 PAL3A 播放器。请自备 [Steam 版《问情篇》](https://store.steampowered.com/app/1536080/) 本地构建。**仓库不提供游戏本体、整合 APK、存档或签名密钥。**
+问情篇双屏版基于 [Pal3.Unity v0.88](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.88) 的 PAL3A 播放器。请自备 [Steam 版《问情篇》](https://store.steampowered.com/app/1536080/) 本地构建。**仓库不提供游戏本体、整合 APK、存档或签名密钥。**
 
 [构建与安装](Duo/README.md) · [双屏源码](Duo/) · [上游中文说明](README.upstream.md) · [Upstream English README](README.en-US.md)
 

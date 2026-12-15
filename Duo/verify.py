@@ -1,5 +1,6 @@
 """Local verification of embedded files, boot classes and versioned runtime."""
 from pathlib import Path
+from pack import METADATA, check_display_text
 import zipfile,sys,hashlib,re
 apk=Path(sys.argv[1])
 root=Path(sys.argv[2])
@@ -12,6 +13,7 @@ with zipfile.ZipFile(apk) as z:
     assert len(z.namelist())==len(set(z.namelist()))
     assert not any(p.lower().endswith(('.arc','.save','.p12','.pass')) for p in z.namelist())
     assert 'org.rpduo.pal3ax'.encode('utf-16le') in z.read('AndroidManifest.xml')
+    check_display_text(z.read(METADATA))
     dex=z.read('classes2.dex')
     for name in ['Start','Game','Panel']:assert ('Lduo/'+name+';').encode() in dex
     art=Path(__file__).with_name('Art.ps1').read_text(encoding='utf8')

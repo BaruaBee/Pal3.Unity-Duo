@@ -101,11 +101,10 @@ namespace Pal3.Game.UI
             const string scriptingBackend = "Mono";
 #endif
 
-            _defaultText = $"{GameConstants.ContactInfo} v{Application.version} {GameConstants.TestingType} ({Application.platform}-{scriptingBackend})\n";
+            _defaultText = $"{GameConstants.AppNameCNFull}(复刻版) v{Application.version} {GameConstants.TestingType} ({Application.platform}-{scriptingBackend})\n";
             _compactDebugInfoStringFormat = $"{GameConstants.AppName} v{Application.version} " +
                 $"({Application.platform}-{RuntimeInformation.ProcessArchitecture.ToString().ToUpperInvariant()}-{scriptingBackend})" +
-                " · {0:0} fps · {1:0}×{2:0}" +
-                $" · {GameConstants.ContactChannels}";
+                " · {0:0} fps · {1:0}×{2:0}";
             _debugInfo.SetText(_defaultText);
 
 #if UNITY_2022_1_OR_NEWER
