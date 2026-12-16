@@ -14,7 +14,11 @@ with zipfile.ZipFile(apk) as z:
     assert not any(p.lower().endswith(('.arc','.save','.p12','.pass')) for p in z.namelist())
     check_display_text(z.read(METADATA))
     dex=z.read('classes2.dex')
-    for name in ['Start','Game','Panel','MiniPanel','Companion']:assert ('Lduo/'+name+';').encode() in dex
+    classes=['Start','Game','Panel','MiniPanel','Companion','Imprint']
+    for name in classes:assert ('Lduo/'+name+';').encode() in dex
+    assert '双屏项目免费开源，请勿付费购买'.encode() in dex
+    assert b'github.com/BaruaBee/Pal3.Unity-Duo' in dex and b'BaruaBee' in dex
+    assert '0.88.10'.encode('utf-16le') in z.read('AndroidManifest.xml')
     art=Path(__file__).with_name('Art.ps1').read_text(encoding='utf8')
     ids=re.search(r'\$ids=.*?@\(([0-9,]+)\)',art).group(1).split(',')
     for idx in ids:
@@ -76,5 +80,5 @@ with zipfile.ZipFile(apk) as z:
         assert (root/name).stat().st_size==int(size)
         assert digest((root/name).open('rb'))==sha,name
         assert digest(z.open('assets/duodata/'+name))==sha,name
-    print(f'Checked {len(index)} local files, {len(funcs)} runtime APIs, 5 Android classes')
+    print(f'Checked {len(index)} local files, {len(funcs)} runtime APIs, {len(classes)} Android classes')
 print(apk.name,apk.stat().st_size,digest(apk.open('rb')))

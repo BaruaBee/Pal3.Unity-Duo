@@ -1,5 +1,9 @@
-仙剑三 · 双屏打包工具   1.0 Beta
-Windows 10 / 11 x64    |    RP Duo Lite Plus    |    正传 v09 · 问情篇 v05
+仙剑三 · 双屏打包工具   1.1 Beta
+Windows 10 / 11 x64    |    RP Duo Lite Plus    |    正传 v10 · 问情篇 v06
+
+双屏项目免费开源，请勿付费购买
+https://github.com/BaruaBee/Pal3.Unity-Duo
+请自备正版游戏资源。可在下屏的「更多 → 操作说明」核对双屏版本和项目地址。
 
 开始使用
 

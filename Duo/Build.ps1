@@ -33,7 +33,7 @@ if (!$ReuseNative) {
 Copy-Item "$PSScriptRoot/UnityPlayerActivity.stub" "$Build/UnityPlayerActivity.java" -Force
 & "$jdk/javac.exe" --release 8 -classpath "$AndroidJar" -d "$Build/stub" "$Build/UnityPlayerActivity.java"
 Assert-Result
-& "$jdk/javac.exe" --release 8 -encoding UTF-8 -classpath "$AndroidJar;$Build/stub" -d $classes "$PSScriptRoot/Start.java" "$PSScriptRoot/Game.java" "$PSScriptRoot/Panel.java" "$PSScriptRoot/../DuoShared/MiniPanel.java" "$PSScriptRoot/../DuoShared/Companion.java"
+& "$jdk/javac.exe" --release 8 -encoding UTF-8 -classpath "$AndroidJar;$Build/stub" -d $classes "$PSScriptRoot/Start.java" "$PSScriptRoot/Game.java" "$PSScriptRoot/Panel.java" "$PSScriptRoot/../DuoShared/MiniPanel.java" "$PSScriptRoot/../DuoShared/Companion.java" "$PSScriptRoot/../DuoShared/Imprint.java"
 Assert-Result
 & "$jdk/jar.exe" "-J-Djava.io.tmpdir=$Build" cf "$Build/ui.jar" -C $classes duo
 Assert-Result

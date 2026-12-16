@@ -17,7 +17,7 @@ from sealed import FILES
 
 ROOT = Path(getattr(sys,'_MEIPASS',Path(sys.modules['sealed'].__file__).parent))/'runtime'
 HOME = Path(os.environ.get('LOCALAPPDATA',Path.home()))/'Pal3DuoBuilder'
-VERSIONS = {'PAL3':'09','PAL3A':'05'}
+VERSIONS = {'PAL3':'10','PAL3A':'06'}
 UPSTREAM = 'https://github.com/0x7c13/Pal3.Unity/releases/download/v0.88/'
 RELEASE = 'https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.88'
 FILTERS = ('basedata','scene','movie','music','snd')
@@ -90,7 +90,7 @@ def player_file(edition,manual,expected,work,progress,check):
         src=work/'download.zip'
         url=UPSTREAM+stem+'.zip'
         try:
-            req=urllib.request.Request(url,headers={'User-Agent':'Pal3DuoBuilder/1.0'})
+            req=urllib.request.Request(url,headers={'User-Agent':'Pal3DuoBuilder/1.1'})
             with urllib.request.urlopen(req,timeout=30) as response,src.open('xb') as out:
                 if not response.url.startswith('https://'):
                     raise ValueError('下载地址异常')

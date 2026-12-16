@@ -55,7 +55,7 @@ def release(work,output):
                      'Game.java','guide.tsv','pack.py','Panel.java','README.md','Start.java',
                      'UnityPlayerActivity.stub','verify.py'):
             include(REPO/edition/name,'Source/'+edition+'/'+name)
-    for name in ('Companion.h','Companion.java','MiniPanel.h','MiniPanel.java'):
+    for name in ('Companion.h','Companion.java','MiniPanel.h','MiniPanel.java','Imprint.java'):
         include(REPO/'DuoShared'/name,'Source/DuoShared/'+name)
     for name in ('app.py','apk_sign.py','builder.py','stage.py','Extract.cs','README.md','requirements.txt',
                  'release.py','OFL-WenKai.txt','Tcl-license.txt','使用说明.txt'):

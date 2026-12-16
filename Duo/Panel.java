@@ -43,6 +43,7 @@ final class Panel extends View {
     final Game game;
     final SharedPreferences prefs;
     final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    final Imprint imprint;
     final ArrayList<Runnable> tasks=new ArrayList<>();
     final ArrayList<RectF> hits=new ArrayList<>();
     final ArrayList<String[]> party=new ArrayList<>(),items=new ArrayList<>(),markers=new ArrayList<>(),
@@ -116,6 +117,7 @@ final class Panel extends View {
         super(ctx);game=g;mini=new MiniPanel(this);extra=new Companion(this);prefs=g.getSharedPreferences("duo",0);
         loadTable("events",false);loadTable("guide",true);loadTable("choices",false);
         paint.setTypeface(Typeface.createFromAsset(g.getAssets(),"duoskin/kai.ttf"));
+        imprint=new Imprint(paint.getTypeface());
         cameraUp=prefs.getBoolean("cameraUp",false);
         prefsBits=prefs.getInt("storyView4",prefs.getInt("storyView",1|16)&25 | 2 | 4);
         if(prefs.getBoolean("touchChoices",true))prefsBits|=32;
@@ -347,6 +349,9 @@ final class Panel extends View {
     void header(Canvas c,String title,String sub){
         label(c,title,57,35,29,GOLD,false);label(c,sub,562,35,22,INK,true);
     }
+    boolean showImprint(){
+        return confirm==null&&!extra.selecting&&SystemClock.uptimeMillis()>=until;
+    }
     void idle(Canvas c){
         String msg=state<0?waiting:state==0?"主菜单  ·  等待读档或开始游戏":state==1?"正在读取场景":"剧情播放中";
         c.save();frame.rewind();frame.addCircle(390,301,214,Path.Direction.CW);c.clipPath(frame);
@@ -354,6 +359,7 @@ final class Panel extends View {
         sprite(c,277,214,138,350,130,255);c.restore();
         tablet(c,137,396,526,75,false,434);
         label(c,msg,400,433,25,GOLD,true);
+        if(state==0&&showImprint())imprint.draw(c,false);
     }
     float sx(float a){return cx+(a+.5f)*unit;}
     float sy(float a){return cy+(a+.5f)*unit;}
@@ -423,6 +429,8 @@ final class Panel extends View {
         cx=400-(zoom>1&&((prefsBits&16)!=0)?x+.5f:mw*.5f)*unit+dx;
         cy=291-(zoom>1&&((prefsBits&16)!=0)?y+.5f:mh*.5f)*unit+dy;
         playerXY[0]=sx(x);playerXY[1]=sy(y);mapTurn.mapPoints(playerXY);
+        if(showImprint()&&Imprint.fitsMap(cameraUp,zoom,dx,dy,cx+mw*unit,cy+mh*unit))
+            imprint.draw(c,true);
         c.save();c.concat(mapTurn);
         if(terrain!=null)c.drawBitmap(terrain,null,new RectF(cx,cy,cx+mw*unit,cy+mh*unit),null);
         if((prefsBits&8)!=0){
@@ -580,7 +588,9 @@ final class Panel extends View {
                 else if(j==4){flag(128);if((flags&128)!=0)menu=5;}
                 else menu=j+1;
             });}
-            label(c,(flags&128)!=0?favorText():"辅助开关可随时调整，战斗辅助默认关闭",400,476,21,QUIET,true);return;
+            label(c,(flags&128)!=0?favorText():"辅助开关可随时调整，战斗辅助默认关闭",400,476,21,QUIET,true);
+            if((flags&128)==0&&showImprint())imprint.draw(c,false);
+            return;
         }
         button(c,"返回",650,8,134,58,false,()->menu=0);
         if(menu==1){
@@ -628,7 +638,11 @@ final class Panel extends View {
         }else{
             label(c,"操作说明",24,36,28,GOLD,false);
             String[] tips={"双指缩放，单指拖动，长按地图标记，轻点标记删除。","长按底栏保存下屏截图。","金色叹号为主线，青色「支」为支线。","自动过场、其他场景和未识别的任务不会标出。","更多中的攻略卷宗可按地点查阅，自动记住上次章节。","按 R3 切换上屏小地图，按 Select 打开菜单。","修改器可能影响体验，建议先保留独立存档。"};
-            for(int j=0;j<tips.length;j++)label(c,tips[j],30,110+j*54,23,INK,false);
+            for(int j=0;j<tips.length;j++)label(c,tips[j],30,103+j*45,23,INK,false);
+            rect(c,32,404,736,1,0x66ffde91);
+            label(c,"仙剑三 · 双屏 v"+Start.VERSION+"    "+Imprint.NOTICE,400,435,21,GOLD,true);
+            label(c,Imprint.ADDRESS,400,478,21,QUIET,true);
+            if(showImprint())imprint.draw(c,false);
         }
     }
     String favorText(){String s="";for(String[] t:favors)s+=names[i(t,1)]+" "+t[2]+"   ";return s.isEmpty()?"进入自由探索后显示":s;}

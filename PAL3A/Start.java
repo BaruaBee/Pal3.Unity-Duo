@@ -15,6 +15,7 @@ import java.util.*;
 import java.nio.file.*;
 
 public final class Start extends Activity {
+    static final String VERSION="06";
     Typeface kai;
     private TextView note, enter, permission;
     private boolean ready;
@@ -39,8 +40,11 @@ public final class Start extends Activity {
         LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
         kai=Typeface.createFromAsset(getAssets(),"duoskin/kai.ttf");
         box.setGravity(Gravity.CENTER);
-        box.setBackground(new android.graphics.drawable.BitmapDrawable(getResources(),Panel.read(this,530)));
-        setContentView(box);
+        ScrollView viewport=new ScrollView(this);
+        viewport.setFillViewport(true);
+        viewport.setBackground(new android.graphics.drawable.BitmapDrawable(getResources(),Panel.read(this,530)));
+        viewport.addView(box,ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        setContentView(viewport);
         row(box,"仙剑三外传 · 问情篇  ·  双屏",30,0xffffdea1);
         note=row(box,"检查本地资源…",15,0xffd5ede1);
         permission=row(box,"",15,0xff87dfc9);
@@ -53,7 +57,9 @@ public final class Start extends Activity {
         enter.setPadding(24,12,24,12);
         enter.getLayoutParams().width=(int)(getResources().getDisplayMetrics().density*274);
         enter.setOnClickListener(v->{if(ready){startActivity(new Intent(this,Game.class));finish();}});
-        row(box,"Pal3.Unity v0.88 · 柒才    /    RP Duo Lite Plus    ·    测试版 05",12,0xffa1bcb3);
+        row(box,"Pal3.Unity v0.88 · 柒才    /    RP Duo Lite Plus    ·    测试版 "+VERSION,12,0xffa1bcb3);
+        row(box,Imprint.NOTICE,15,0xffffdea1).setPadding(24,3,24,2);
+        row(box,Imprint.ADDRESS,13,0xffb7ddd2).setPadding(24,2,24,8);
         new Thread(()->{
             try{prepare();runOnUiThread(()->{
                 ready=true;note.setText("本地资源就绪   ·   首次打开游戏可能需要稍候");
