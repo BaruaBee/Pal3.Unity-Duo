@@ -14,11 +14,11 @@ with zipfile.ZipFile(apk) as z:
     assert not any(p.lower().endswith(('.arc','.save','.p12','.pass')) for p in z.namelist())
     check_display_text(z.read(METADATA))
     dex=z.read('classes2.dex')
-    classes=['Start','Game','Panel','MiniPanel','Companion','Imprint']
+    classes=['Start','Game','Panel','MiniPanel','Companion','Imprint','InstalledData']
     for name in classes:assert ('Lduo/'+name+';').encode() in dex
     assert '双屏项目免费开源，请勿付费购买'.encode() in dex
     assert b'github.com/BaruaBee/Pal3.Unity-Duo' in dex and b'BaruaBee' in dex
-    assert '0.88.10'.encode('utf-16le') in z.read('AndroidManifest.xml')
+    assert '0.88.11'.encode('utf-16le') in z.read('AndroidManifest.xml')
     art=Path(__file__).with_name('Art.ps1').read_text(encoding='utf8')
     ids=re.search(r'\$ids=.*?@\(([0-9,]+)\)',art).group(1).split(',')
     for idx in ids:

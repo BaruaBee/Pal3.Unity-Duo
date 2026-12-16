@@ -10,12 +10,9 @@ import android.hardware.display.DisplayManager;
 import android.provider.Settings;
 import android.net.Uri;
 import java.io.*;
-import java.security.*;
-import java.util.*;
-import java.nio.file.*;
 
 public final class Start extends Activity {
-    static final String VERSION="10";
+    static final String VERSION="11";
     Typeface kai;
     private TextView note, enter, permission;
     private boolean ready;
@@ -76,29 +73,8 @@ public final class Start extends Activity {
         File base=getExternalFilesDir(null);
         if(base==null)throw new IOException("应用存储不可用");
         File root=new File(base,"PAL3");
-        BufferedReader in=new BufferedReader(new InputStreamReader(getAssets().open("files.tsv"),"UTF-8"));
-        byte[] buf=new byte[512*1024];
-        ArrayList<String[]> todo=new ArrayList<>();long total=0;
-        try{for(String s;(s=in.readLine())!=null;){
-            String[] p=s.split("\t");File f=new File(root,p[0]);
-            if(!f.getCanonicalPath().startsWith(root.getCanonicalPath()+"/"))throw new IOException("资源路径错误");
-            if(f.isFile()&&f.length()==Long.parseLong(p[1]))continue;
-            todo.add(p);total+=Long.parseLong(p[1]);
-        }}finally{in.close();}
-        if(base.getUsableSpace()<total+134217728L)throw new IOException("解包需要约 2 GB 空间");
-        int last=-1;long done=0;
-        for(String[] p:todo){
-            File f=new File(root,p[0]);f.getParentFile().mkdirs();File tmp=new File(f.getPath()+".part");
-            MessageDigest hash=MessageDigest.getInstance("SHA-256");
-            try(InputStream src=getAssets().open("duodata/"+p[0]);OutputStream out=new FileOutputStream(tmp)){
-                int n;while((n=src.read(buf))!=-1){
-                    out.write(buf,0,n); hash.update(buf,0,n);done+=n;final int pct=(int)(done*100/total);
-                    if(pct!=last){last=pct;runOnUiThread(()->note.setText("首次准备并校验游戏数据    "+pct+"%"));}
-                }
-            }
-            if(!String.format(Locale.ROOT,"%064x",new java.math.BigInteger(1,hash.digest())).equals(p[2]))
-                throw new IOException("校验失败 "+p[0]);
-            Files.move(tmp.toPath(),f.toPath(),StandardCopyOption.REPLACE_EXISTING);
-        }
+        InstalledData.prepare(root,new File(getNoBackupFilesDir(),"duo-data.sha256"),
+            name->getAssets().open(name),
+            pct->runOnUiThread(()->note.setText("准备并校验游戏数据    "+pct+"%")));
     }
 }

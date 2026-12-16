@@ -1,6 +1,6 @@
-# 仙剑三 · 双屏 / RP Duo Lite Plus 测试版 10
+# 仙剑三 · 双屏 / RP Duo Lite Plus 测试版 11
 
-**[Windows 便携打包工具](https://github.com/BaruaBee/Pal3.Unity-Duo/releases/tag/duo-builder-v1.1-beta)** 支持直接选择正传 Steam 目录生成 APK。[玩家使用说明](../Tools/DuoBuilder/使用说明.txt)包含离线打包和旧签名复用步骤。下文的开发环境仅供从源码构建时使用。
+[双屏打包工具 v1.2 Beta](https://github.com/BaruaBee/Pal3.Unity-Duo/releases/tag/duo-builder-v1.2-beta) 可自动识别 Steam 和方块单机版目录。正传已建立 Steam 和方块单机版两套哈希清单。[玩家使用说明](../Tools/DuoBuilder/使用说明.txt)包含离线打包和旧签名复用步骤。下文为源码构建说明。
 
 基于 [Pal3.Unity v0.88](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.88) 的 Android ARM64 本地适配。独立应用 ID 为 `org.rpduo.pal3x`。上层 Unity 工程同步了显示文案修改。双屏功能通过本目录的构建入口打包。
 
@@ -23,7 +23,7 @@ cd Pal3Duo
 
 1. 获取本 fork 的 `rp-duo` 分支，保留完整目录。下面的命令从项目根目录执行。请使用 Windows 和 PowerShell 7.6，安装 Python 3.9 以上版本、JDK 21、Android 平台 36、Build Tools 36.0.0 与 NDK r27d。将 `JAVA_HOME` 和 `ANDROID_HOME` 指向相应安装目录。
 2. 从 [上游 v0.88 发布页](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.88) 取得 `PAL3_v0.88_Android.zip`，解压出 `PAL3_v0.88_Android.apk`。请选择本篇，勿用 PAL3A 或其他版本。播放器 APK 的 SHA-256 应为 `c194e3613570ef963ff069b0a4c212b024831b1cf1c7cf991b4d08d5d4597b67`。
-3. 在本机准备已安装的 Steam 版《仙剑奇侠传三》，目录下应有 `basedata`、`scene`、`movie`、`music` 和 `snd`。原始游戏目录只读，构建目录和 APK 输出都请放在仓库及游戏目录之外。预留至少 10 GB 临时空间。
+3. 在本机准备已安装的 Steam 版或方块单机版《仙剑奇侠传三》，目录下应有 `basedata`、`scene`、`movie`、`music` 和 `snd`。原始游戏目录只读，构建目录和 APK 输出都请放在仓库及游戏目录之外。预留至少 10 GB 临时空间。
 
 ## 本地构建
 
@@ -33,7 +33,7 @@ cd Pal3Duo
 $game = 'E:/Games/PAL3'
 $player = 'E:/LocalBuild/PAL3_v0.88_Android.apk'
 $build = 'E:/LocalBuild/duo'
-$apk = 'E:/LocalBuild/PAL3-Duo-v10-arm64.apk'
+$apk = 'E:/LocalBuild/PAL3-Duo-v11-arm64.apk'
 $sdk = $env:ANDROID_HOME
 
 ./Duo/Build.ps1 `
@@ -48,7 +48,7 @@ $sdk = $env:ANDROID_HOME
 python ./Duo/verify.py $apk $game
 ```
 
-构建脚本会签名并检查 APK 对齐。验证脚本按本次测试使用的 Steam 数据版本校验 354 个资源文件、34 张菜单图片、剧情索引与运行接口。其他数据版本可能无法通过，勿跳过校验强行安装。
+构建脚本会签名并检查 APK 对齐。验证脚本按所选游戏目录校验 354 个资源文件、34 张菜单图片、剧情索引与运行接口。其他数据版本可能无法通过，勿跳过校验强行安装。
 
 ## 安装与使用
 
@@ -57,11 +57,11 @@ python ./Duo/verify.py $apk $game
 - 在「更多 → 探索辅助」分别设置主线、支线、对话好感和下屏作答。轻触一行立即提交，滑出再松开可取消。点「等到超时」锁定下屏回应，再点可解除锁定。计时照常进行，手柄和上屏仍能作答。未识别时请通过上屏或手柄选择。
 - 长按下屏底栏约一秒保存当前下屏截图。图片位于应用外部文件目录的 `DuoScreens` 中。
 
-测试版 10 的版本号为 0.88.10，versionCode 为 88010。播放器、应用版本或原版数据变化后应重新生成 base.apk。修改原生代码或支线规则后应重新编译 libduo.so。默认完整构建即可，复用时请留意这两项限制。
+测试版 11 的版本号为 0.88.11，versionCode 为 88011。播放器、应用版本或原版数据变化后应重新生成 base.apk。修改原生代码或支线规则后应重新编译 libduo.so。默认完整构建即可，复用时请留意这两项限制。
 
 ## 设计
 
-- Start.java 负责首次释放和检查用户个人的游戏资源。只写入 Android 应用自己的外部文件夹。与桌面原版、上游 APK 的数据互相隔离。
+- Start.java 和 InstalledData.java 负责解包和检查用户提供的资源。资源保存在应用外部专用目录，清单摘要保存在应用私有目录。与桌面原版、上游 APK 的数据互相隔离。
 - Game.java 将显示与生命周期绑定。优先使用已经授权的副屏悬浮窗，保持手柄焦点在主屏。未授权时尝试 Android Presentation。仅在前台显示。窗口处理参考 [同型号实测笔记](https://github.com/zjz1012/rp-duo-dev-notes)。
 - Art.ps1 从用户的 basedata.cpk 只读解包菜单图集和 ui_opt.tli 索引表。Atlas.cs 还原 TGA 与 DXT3 纹理，导出 34 张原版菜单图片到构建目录。图块编号针对当前 Steam 数据版本。pack.py 另将工程自带的霞鹜文楷嵌入 duoskin。编译时需要 PowerShell 的 System.Drawing 支持。
 - Art.ps1 只读提取本地 SCE 到构建目录。events.py 匹配主线变量 0x8000 的相等比较与写入，并单列部分未直接写入主线变量的对话。events.tsv 只记录地区、脚本号和阶段值。它不解析完整分支控制流，也不表示每个脚本都能在地图找到实体。

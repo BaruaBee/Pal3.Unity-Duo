@@ -14,13 +14,14 @@ import zlib
 
 from apk_sign import MB, sign, signing_key
 from sealed import FILES
+from resources import FILTERS, identify, CUBE, COMPAT, encode
 
 ROOT = Path(getattr(sys,'_MEIPASS',Path(sys.modules['sealed'].__file__).parent))/'runtime'
 HOME = Path(os.environ.get('LOCALAPPDATA',Path.home()))/'Pal3DuoBuilder'
-VERSIONS = {'PAL3':'10','PAL3A':'06'}
+VERSIONS = {'PAL3':'11','PAL3A':'07'}
 UPSTREAM = 'https://github.com/0x7c13/Pal3.Unity/releases/download/v0.88/'
 RELEASE = 'https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.88'
-FILTERS = ('basedata','scene','movie','music','snd')
+
 
 class Cancelled(Exception):
     pass
@@ -51,28 +52,6 @@ def runtime(edition,check):
         exec(compile(source,module.__file__,'exec'),module.__dict__)
     return sys.modules['pack'],sys.modules['events'],sys.modules['choices']
 
-def assets(root,edition,progress,check):
-    if not root.is_dir() or not all((root/d).is_dir() for d in FILTERS):
-        raise ValueError('请选择游戏根目录，应同时包含 basedata、scene、movie、music 和 snd 文件夹。')
-    manifest=(ROOT/edition/'steam.tsv').read_bytes()
-    items=[]
-    for row in manifest.decode().splitlines():
-        name,size,sha=row.split('\t')
-        path=root/name
-        if not path.is_file() or not path.resolve().is_relative_to(root):
-            raise ValueError('原版文件缺失或在目录外，请在 Steam 验证游戏完整性。\n'+name)
-        if path.stat().st_size!=int(size):
-            raise ValueError('资源大小不匹配，请确认所选作品和 Steam 原版数据。\n'+name)
-        items.append((name,int(size),sha))
-    total=sum(i[1] for i in items)
-    done=0
-    for name,size,sha in items:
-        progress(3+int(15*done/total),'校验原版资源',name)
-        if hash_file(root/name,check)!=sha:
-            raise ValueError('资源校验失败，请用 Steam 验证游戏完整性。\n'+name)
-        done+=size
-    return manifest,items
-
 def player_file(edition,manual,expected,work,progress,check):
     stem=edition+'_v0.88_Android'
     cache=HOME/'player'/(stem+'.apk')
@@ -90,7 +69,7 @@ def player_file(edition,manual,expected,work,progress,check):
         src=work/'download.zip'
         url=UPSTREAM+stem+'.zip'
         try:
-            req=urllib.request.Request(url,headers={'User-Agent':'Pal3DuoBuilder/1.1'})
+            req=urllib.request.Request(url,headers={'User-Agent':'Pal3DuoBuilder/1.2'})
             with urllib.request.urlopen(req,timeout=30) as response,src.open('xb') as out:
                 if not response.url.startswith('https://'):
                     raise ValueError('下载地址异常')
@@ -135,8 +114,15 @@ def prepare(game,edition,items,work,events,choices):
     if proc.returncode:
         raise ValueError('提取菜单和场景失败，请确认已完整解压并启用 .NET Framework 4.8。\n'+
                          proc.stderr.decode('mbcs','replace')[:180])
-    choices.generate(work)
-    (work/'events.tsv').write_text(events.table(work),encoding='utf-8')
+    try:
+        choices.generate(work)
+        (work/'events.tsv').write_text(events.table(work),encoding='utf-8')
+    except (AssertionError,ValueError,IndexError,KeyError,struct.error) as exc:
+        raise ValueError('剧情脚本与双屏版不兼容，请检查游戏版本。'+str(exc)) from exc
+    for rule in (src/'rules.tsv').read_text('utf8').splitlines():
+        name,expected=rule.split('\t')
+        if hashlib.sha256((work/name).read_text('utf8').encode()).hexdigest()!=expected:
+            raise ValueError('当前游戏的支线或表情规则与双屏模块不匹配，请检查原版文件。')
     return ids.split(',')
 
 def entry(z,name,method=zipfile.ZIP_STORED):
@@ -207,6 +193,8 @@ def verify(path,items,ids,tools,progress,check):
                 offset=info.header_offset+30+sum(struct.unpack('<HH',fp.read(4)))
                 if offset%(16384 if info.filename.endswith('.so') else 4):
                     raise ValueError('APK 对齐校验失败 '+info.filename)
+        if z.read('assets/files.tsv')!=encode(items):
+            raise ValueError('安装包中的资源清单与原版目录不一致')
         if tools.PKG.encode('utf-16le') not in z.read('AndroidManifest.xml'):
             raise ValueError('应用 ID 错误')
         for idx in ids:
@@ -245,11 +233,12 @@ def build(edition,game,output,player,keys,progress,check):
         raise ValueError('请选择游戏安装目录之外的输出文件夹。')
     progress(1,'核对打包环境',edition)
     tools,events,choices=runtime(edition,check)
-    manifest,items=assets(root,edition,progress,check)
+    source,manifest,items=identify(root,edition,ROOT/edition,hash_file,progress,check)
     dest.mkdir(parents=True,exist_ok=True)
     if shutil.disk_usage(dest).free<3*1024*MB:
         raise ValueError('输出盘至少需要 3 GB 可用空间。')
-    filename=f'{edition}-Duo-Lite-Plus-v{VERSIONS[edition]}-arm64'
+    suffix={CUBE:'-Cube',COMPAT:'-CubeCompat'}.get(source,'')
+    filename=f'{edition}-Duo-Lite-Plus-v{VERSIONS[edition]}{suffix}-arm64'
     with tempfile.TemporaryDirectory(prefix='.duo-',dir=dest) as temp:
         work=Path(temp)
         progress(18,'检查播放器','Pal3.Unity  v0.88')
@@ -261,7 +250,14 @@ def build(edition,game,output,player,keys,progress,check):
         identity=signing_key(keydir)
         partial=work/'build.part'
         progress(34,'组装双屏应用','Android ARM64')
-        assemble(partial,edition,root,apk,tools,work,manifest,items,ids,progress,check)
+        # A high-bitrate PAL3A build can cross Python's conservative 2 GiB
+        # cutoff. APK requires classic ZIP, whose offsets are unsigned 32-bit.
+        limit=zipfile.ZIP64_LIMIT
+        try:
+            zipfile.ZIP64_LIMIT=0xffffffff
+            assemble(partial,edition,root,apk,tools,work,manifest,items,ids,progress,check)
+        finally:
+            zipfile.ZIP64_LIMIT=limit
         progress(82,'本机签名','APK Signature Scheme v2')
         fingerprint=sign(partial,identity,check)
         verify(partial,items,ids,tools,progress,check)
@@ -275,5 +271,5 @@ def build(edition,game,output,player,keys,progress,check):
                 continue
         else:
             raise ValueError('输出目录内同名文件过多')
-    progress(100,'打包完成',final.name)
+    progress(100,'打包完成 · '+source,final.name)
     return final,fingerprint

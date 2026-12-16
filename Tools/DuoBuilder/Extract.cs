@@ -2,7 +2,7 @@ using System;
 using System.IO;
 
 // Compiled once per edition together with DuoAtlas from Art.ps1 and Atlas.cs.
-// The caller supplies only the verified CPK names from the Steam manifest.
+// The caller supplies only the verified CPK names from the resource manifest.
 internal static class Extract {
     static int Main(string[] args) {
         try {

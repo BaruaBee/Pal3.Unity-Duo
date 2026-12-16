@@ -13,6 +13,7 @@ import webbrowser
 import winreg
 
 import builder
+from resources import detect
 
 TITLE='仙剑三 · 双屏打包工具'
 INK='#163f40'
@@ -40,12 +41,31 @@ def discover():
         except (OSError,UnicodeError):
             continue
     result={}
+    def register(path):
+        try:
+            edition=detect(path)
+            if edition:
+                paths=result.setdefault(edition,[])
+                if path not in paths:
+                    paths.append(path)
+        except OSError:
+            pass
     for root in dict.fromkeys(roots):
         for game in GAMES:
             path=root/'steamapps/common'/game
-            if game not in result and (path/'basedata/basedata.cpk').is_file():
-                result[game]=str(path)
-    return result
+            register(path)
+    drives=ctypes.windll.kernel32.GetLogicalDrives()
+    for i in range(26):
+        if drives & (1<<i):
+            drive=chr(65+i)+':'+os.sep
+            if ctypes.windll.kernel32.GetDriveTypeW(drive) not in (2,3):
+                continue
+            try:
+                for path in (Path(drive)/'CubeLibrary/apps').iterdir():
+                    register(path)
+            except OSError:
+                continue
+    return {k:list(map(str,v)) for k,v in result.items()}
 
 def explain(error):
     if isinstance(error,builder.Cancelled):
@@ -64,7 +84,7 @@ class Window:
         self.stop=threading.Event()
         self.paths=discover()
         self.edition=tk.StringVar(value='PAL3A' if 'PAL3A' in self.paths and 'PAL3' not in self.paths else 'PAL3')
-        self.game=tk.StringVar(value=self.paths.get(self.edition.get(),''))
+        self.game=tk.StringVar(value=self.paths.get(self.edition.get(),[''])[0])
         self.output=tk.StringVar(value=str(Path.home()/'Pal3Duo'/'APK'))
         self.player=tk.StringVar()
         self.keys=tk.StringVar()
@@ -96,7 +116,7 @@ class Window:
             self.fields.append(button)
         self.row(panel,'原版游戏目录',self.game)
         self.row(panel,'APK 输出目录',self.output)
-        self.label(panel,'选择 Steam 游戏根目录。原版文件只读，输出盘请预留 3 GB。',9,MUTED).pack(anchor='w',pady=4)
+        self.label(panel,'自动识别 Steam / 方块单机版。可下拉切换目录，输出盘请预留 3 GB。',9,MUTED).pack(anchor='w',pady=4)
         actions=tk.Frame(panel,bg=PAPER)
         actions.pack(fill='x',pady=(4,6))
         self.more=self.button(actions,'＋  离线播放器与签名设置',self.toggle,PAPER,JADE,0)
@@ -152,20 +172,35 @@ class Window:
             else:
                 path=filedialog.askdirectory(title=title,initialdir=var.get() or str(Path.home()),mustexist=var is not self.output)
             if path:
-                var.set(os.path.normpath(path))
+                if var is self.game:
+                    self.select_game(path)
+                else:
+                    var.set(os.path.normpath(path))
         button=self.button(row,'浏览…',choose,'#e1eae3',INK)
         button.pack(side='right')
-        field=tk.Entry(row,textvariable=var,relief='flat',font=(FONT,10),width=43,bg='white',fg=INK,
-                       highlightbackground='#d8e3db',highlightthickness=1,highlightcolor=JADE)
+        if var is self.game:
+            self.game_field=field=ttk.Combobox(row,textvariable=var,font=(FONT,10),width=41,
+                                               values=self.paths.get(self.selected,[]))
+        else:
+            field=tk.Entry(row,textvariable=var,relief='flat',font=(FONT,10),width=43,bg='white',fg=INK,
+                           highlightbackground='#d8e3db',highlightthickness=1,highlightcolor=JADE)
         field.pack(side='right',expand=True,fill='x',padx=12,ipady=7)
         self.fields.extend((button,field))
+
+    def select_game(self,path):
+        found=detect(Path(path))
+        if found and found!=self.selected:
+            self.edition.set(found)
+            self.change()
+        self.game.set(os.path.normpath(path))
 
     def change(self):
         if self.edition.get()==self.selected:
             return
         self.folders[self.selected]=(self.game.get(),self.player.get(),self.keys.get())
         self.selected=self.edition.get()
-        vals=self.folders.get(self.selected,(self.paths.get(self.selected,''),'',''))
+        self.game_field.configure(values=self.paths.get(self.selected,[]))
+        vals=self.folders.get(self.selected,(self.paths.get(self.selected,[''])[0],'',''))
         for field,value in zip((self.game,self.player,self.keys),vals):
             field.set(value)
         self.open.config(state='disabled')
@@ -197,9 +232,13 @@ class Window:
             self.stop.set()
             self.go.config(text='正在取消…',state='disabled')
             return
+        path=self.game.get().strip().strip('"')
+        if path:
+            self.select_game(path)
         args=[v.get().strip().strip('"') for v in (self.edition,self.game,self.output,self.player,self.keys)]
         self.stop.clear()
         self.busy=True
+        self.source=''
         self.go.config(text='取消打包')
         self.open.config(state='disabled')
         for f in self.fields:
@@ -225,6 +264,8 @@ class Window:
         while not self.events.empty():
             action,data=self.events.get_nowait()
             if action=='status':
+                if data[0]==16:
+                    self.source=data[1]
                 self.update(*data)
                 continue
             self.busy=False
@@ -234,7 +275,7 @@ class Window:
             if action=='done':
                 self.last=data
                 self.open.config(state='normal')
-                messagebox.showinfo('打包完成','已签名并校验资源。\n\n'+str(data)+'\n\n含个人游戏资源，请勿公开分享。')
+                messagebox.showinfo('打包完成',self.source+'\n已签名并校验资源。\n\n'+str(data)+'\n\n含个人游戏资源，请勿公开分享。')
             else:
                 self.update(0,'已取消' if action=='cancel' else '打包未完成',data.splitlines()[0])
                 if action=='error':
@@ -255,6 +296,11 @@ def main():
         parser.add_argument('--'+name,default='')
     parser.add_argument('--self-test',action='store_true')
     args=parser.parse_args()
+    if args.game and not args.edition:
+        args.edition=detect(Path(args.game))
+        if not args.edition:
+            print('无法识别作品，请确认所选目录。',file=sys.stderr)
+            return 1
     if args.edition:
         last=-1
         def progress(n,phase,detail):
@@ -280,6 +326,9 @@ def main():
             ui.edition.set(name)
             ui.change()
             builder.runtime(name,lambda:None)
+            for path in ui.paths.get(name,[]):
+                if detect(Path(path))!=name:
+                    raise ValueError('自动识别结果与目录不一致')
         root.update_idletasks()
         root.destroy()
     else:

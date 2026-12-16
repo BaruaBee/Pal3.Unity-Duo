@@ -18,7 +18,7 @@ def manifest(b):
     names[names.index('com.Jackil.PAL3')]=PKG
     names[names.index('com.unity3d.player.UnityPlayerActivity')]='duo.Game'
     names.extend(['duo.Start','android.permission.SYSTEM_ALERT_WINDOW','仙剑三 · 双屏'])
-    names.append('0.88.10')
+    names.append('0.88.11')
     offsets=bytearray(); data=bytearray()
     for s in names:
         offsets+=pack('<I',len(data))
@@ -44,7 +44,7 @@ def manifest(b):
     for i,(kind,name,x) in enumerate(chunks):
         if kind==258 and name=='manifest':
             change(x,'versionName',n+3)
-            struct.pack_into('<I',x,attr(x,'versionCode')+16,88010)
+            struct.pack_into('<I',x,attr(x,'versionCode')+16,88011)
         if kind==258 and name=='application':change(x,'label',n+2)
         if i==start:
             launch=x.copy();change(launch,'name',n)
@@ -137,7 +137,7 @@ if __name__=='__main__':
     else:
         with zipfile.ZipFile(build/'base.apk') as base:
             check_display_text(base.read(METADATA))
-            if '0.88.10'.encode('utf-16le') not in base.read('AndroidManifest.xml'):
+            if '0.88.11'.encode('utf-16le') not in base.read('AndroidManifest.xml'):
                 raise ValueError('Stale version. Rebuild without -ReuseData.')
         shutil.copyfile(build/'base.apk',build/'raw.apk')
         with zipfile.ZipFile(build/'raw.apk','a',allowZip64=False) as z:

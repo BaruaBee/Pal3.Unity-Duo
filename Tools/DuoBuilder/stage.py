@@ -6,11 +6,12 @@ import re
 import shutil
 import subprocess
 import sys
+from resources import cpk_index, detect, encode, rows
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 
-def stage(base, edition, build, game, csc):
+def stage(base, edition, build, game, csc, cube=None):
     dst = base / edition
     dst.mkdir()
     src = REPO / ('Duo' if edition == 'PAL3' else 'PAL3A')
@@ -25,6 +26,31 @@ def stage(base, edition, build, game, csc):
     if len(hashes) != count:
         raise ValueError(f'Wrong Steam file count for {edition}')
     (dst/'steam.tsv').write_bytes('\n'.join(hashes).encode())
+    baseline=rows((dst/'steam.tsv').read_bytes())
+    if detect(game)!=edition:
+        raise ValueError('Incorrect Steam edition '+edition)
+    layout={n:cpk_index(game/n) for n,_,_ in baseline if n.lower().endswith('.cpk')}
+    (dst/'layout.tsv').write_bytes('\n'.join(f'{n}\t{v}' for n,v in layout.items()).encode())
+    if cube:
+        if detect(cube)!=edition:
+            raise ValueError('Incorrect Cube edition '+edition)
+        profile=[]
+        for name,_,_ in baseline:
+            path=cube/name
+            if not path.resolve().is_relative_to(cube.resolve()):
+                raise ValueError(name)
+            if name in layout:
+                cpk_index(path)
+            with path.open('rb') as fp:
+                profile.append((name,path.stat().st_size,hashlib.file_digest(fp,'sha256').hexdigest()))
+        if profile==baseline:
+            raise ValueError('Cube and Steam data are identical, omit duplicate profile')
+        (dst/'cube.tsv').write_bytes(encode(profile))
+    # Only store hashes of the generated rules already compiled into libduo.so.
+    rules=['side.inc']+(['symbols.inc'] if edition=='PAL3A' else [])
+    (dst/'rules.tsv').write_bytes('\n'.join(
+        name+'\t'+hashlib.sha256((build/name).read_text('utf8').encode()).hexdigest()
+        for name in rules).encode())
     for name in ('pack.py', 'events.py', 'choices.py', 'guide.tsv'):
         shutil.copyfile(src/name, dst/name)
     for name in ('libduo.so', 'dex/classes.dex'):
@@ -47,11 +73,13 @@ def main():
     p = argparse.ArgumentParser()
     for name in ('stage','pal3','pal3a','build3','build3a','csc'):
         p.add_argument('--'+name,type=Path,required=True)
+    p.add_argument('--cube3',type=Path)
+    p.add_argument('--cube3a',type=Path)
     args=p.parse_args()
     base=args.stage.resolve()
     base.mkdir(parents=True,exist_ok=False)
     for edition in ('PAL3','PAL3A'):
-        stage(base, edition, getattr(args,'build'+edition.lower()[3:]), getattr(args,edition.lower()), args.csc)
+        stage(base, edition, getattr(args,'build'+edition.lower()[3:]), getattr(args,edition.lower()), args.csc, getattr(args,'cube'+edition.lower()[3:]))
     cmd=Path('Assets/Scripts/Pal3.Core/Command/SceCommands')
     (base/cmd).mkdir(parents=True)
     for f in (REPO/cmd).glob('*.cs'):

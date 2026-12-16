@@ -1,5 +1,7 @@
 # Windows 双屏打包工具
 
+**方块版《问情篇》尚未实测。** 目前仅用模拟数据验证了兼容模式的打包流程，尚未用方块发行的原版文件验证。
+
 面向玩家的操作步骤见 [使用说明](使用说明.txt)。工具包运行时需要 Windows x64 和 .NET Framework 4.8。
 每次构建只处理一作。密钥使用 PKCS#12，APK 使用 RSA-3072 / SHA-256 和 Android APK 签名方案 v2。
 签名格式见 [Android 文档](https://source.android.com/docs/security/features/apksigning/v2)。
@@ -12,16 +14,17 @@
 源码包中的 Source 是本版对应的双屏代码和工具代码，可覆盖到 Pal3.Unity v0.88 的相同相对路径。
 原版游戏、官方播放器和任何私钥都不应进入版本控制。
 
-以下 PowerShell 示例中的环境变量分别指向游戏目录、两个私有构建目录和 Roslyn 编译器。
+以下示例用 PAL3、PAL3A 指向 Steam 目录，CUBE3 指向方块单机版正传，BUILD3、BUILD3A 指向私有构建目录，CSC 指向 Roslyn 编译器。构建目录需保留与 libduo.so 同次生成的 side.inc，以及问情篇的 symbols.inc。工具仅收集其摘要。
+有方块问情篇原版时可追加 `--cube3a "$env:CUBE3A"` 建立严格的校验清单。两作都可省略方块目录，缺少本作方块清单时才启用结构兼容检查。
 工作目录必须全新，位于仓库和游戏之外。
 
 ~~~powershell
-$w = 'D:\Build\Duo-1.1'
+$w = 'D:\Build\Duo-1.2'
 $t = 'Tools\DuoBuilder'
-python "$t\stage.py" --stage "$w\runtime" --pal3 "$env:PAL3" --pal3a "$env:PAL3A" --build3 "$env:BUILD3" --build3a "$env:BUILD3A" --csc "$env:CSC"
+python "$t\stage.py" --stage "$w\runtime" --pal3 "$env:PAL3" --pal3a "$env:PAL3A" --cube3 "$env:CUBE3" --build3 "$env:BUILD3" --build3a "$env:BUILD3A" --csc "$env:CSC"
 python -m PyInstaller --onedir --windowed --noupx --name Pal3DuoBuilder --paths $w --specpath $w --workpath "$w\freeze" --distpath "$w\dist" --hidden-import encodings.gbk "$t\app.py"
 Copy-Item -LiteralPath "$w\runtime" -Destination "$w\dist\Pal3DuoBuilder\_internal\runtime" -Recurse
-python "$t\release.py" $w "$w\Pal3DuoBuilder-v1.1-beta-win64.zip"
+python "$t\release.py" $w "$w\Pal3DuoBuilder-v1.2-beta-win64.zip"
 ~~~
 
 stage.py 只收集两份 ARM64 扩展、DEX、打包脚本、字库、指令定义和文件校验清单等白名单项目。
@@ -32,7 +35,9 @@ release.py 需要本机 Git for Windows 所带的 GPLv2 文本，或通过 GPL2_
 ## 验收
 
 在全新目录解压 ZIP。运行 Pal3DuoBuilder.exe --self-test 检查窗口控件和两套运行文件。
-命令行构建用 --edition PAL3 或 PAL3A，--game 指向 Steam 根目录，--output 指向输出目录。
+命令行构建用 --game 指向 Steam 或方块游戏根目录，--output 指向输出目录。可省略 --edition 自动识别作品。指定 PAL3 或 PAL3A 时，目录与所选作品不符会报错。
+运行 python Tools/DuoBuilder/test_resources.py 检查已知清单、兼容模式、错选作品、缺失文件和损坏资源。
+已知清单逐文件比对，不匹配时不会退回兼容模式。未建方块清单时，需有方块平台文件或符合高采样率音效及不同音乐包的特征。按 Steam 清单的文件名核对 CPK 内部路径索引和音效结构，再按本地原始字节生成安装清单。结构校验无法验证未知发行版的全部内容。
 可选 --player 指向上游 ZIP 或 APK，--keys 指向旧签名目录。退出码 0 为成功，1 为失败。
 使用独立输出目录和 Android SDK Build Tools 36 检查两个产物。
 
