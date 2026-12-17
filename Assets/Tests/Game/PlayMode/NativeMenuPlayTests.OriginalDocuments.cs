@@ -44,6 +44,37 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalDocumentsKeepZhenwuBootsOnJingtianAndRejectOtherWearers()
+        {
+            yield return BootAndEnter();
+            using var fixture = new OriginalDocumentsFixture();
+            byte[] archive = File.ReadAllBytes(fixture.Stage(OriginalDocumentsArc).Single());
+            var resources = Get<GameResourceProvider>();
+            var progress = Get<PlayerProgressManager>();
+            GameSaveSnapshot ReadArchive() => OriginalSaveImporter.Read(archive, resources, progress);
+            const int boots = 83006;
+            int shoeOffset = BitConverter.ToInt32(archive, 0x9C) + 0x20 + 0x354 + 2 * 12;
+            GameSaveSnapshot original = ReadArchive();
+            Assert.That(original.Items[boots], Is.EqualTo(1));
+            Assert.That(progress.CanEquip(0, EquipmentSlot.Shoes, boots), Is.True);
+            BitConverter.GetBytes(boots).CopyTo(archive, shoeOffset);
+            GameSaveSnapshot imported = ReadArchive();
+            Assert.That(imported.Progress[0].Equipment[(int)EquipmentSlot.Shoes], Is.EqualTo(boots));
+            Assert.That(imported.Items[boots], Is.EqualTo(original.Items[boots]));
+
+            // The next player record belongs to Xuejian, whose user flag is zero.
+            byte[] other = (byte[])archive.Clone();
+            BitConverter.GetBytes(boots).CopyTo(other, shoeOffset + 0x580);
+            Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.Read(other, resources, progress));
+            BitConverter.GetBytes(6603).CopyTo(archive, shoeOffset);
+            Assert.Throws<InvalidDataException>(() => ReadArchive());
+            BitConverter.GetBytes(int.MaxValue).CopyTo(archive, shoeOffset);
+            Assert.Throws<InvalidDataException>(() => ReadArchive());
+        }
+#endif
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator OriginalDocumentsFilesAppRestoresActualArchiveAndMatchingImageThenPublicSlotReloads()
         {
@@ -381,6 +412,65 @@ namespace Pal3.Game.Tests
 
 #if PAL3A
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalDocumentsRenamedRemakeSaveIsNotANativeCompletion()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var fixture = new OriginalDocumentsFixture();
+            var saves = Get<SaveManager>();
+            Assert.That(saves.SaveGameStateToSlot(1), Is.True);
+            var store = (SaveSlotStore)Field(saves, "_slots");
+            byte[] bytes = File.ReadAllBytes(store.GetSlotPath(1));
+            Assert.That(saves.TryDeleteSlot(1, saves.GetSlotCardData(1).Revision, out _), Is.True);
+            var archive = new OriginalArchiveBytes { Name = "PAL3A98.ARC", Data = bytes };
+            var import = saves.ImportOriginalFolderAsync(new[] { archive }, saves.OriginalImportGeneration, () => true);
+            yield return Wait(() => import.IsCompleted, "ordinary remake save with a native filename");
+            Assert.That(import.Result.Error, Is.Null);
+            Assert.That(import.Result.Imported, Is.EqualTo(1));
+            Assert.That(saves.SaveSlotExists(1), Is.True);
+            Assert.That(saves.SaveSlotExists(SaveManager.CompletionSaveSlotIndex), Is.False);
+            yield return EditorTask(saves.OpenEditorDocumentAsync(bytes, null, archive.Name, () => true));
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator OriginalDocumentsSingleNativeCompletionAndRetryKeepTheCurrentWorld()
+        {
+            using var poses = new GhostEntryProcessIsolation();
+            yield return BootAndEnter();
+            using var compatibility = new LegacyCompatibilityScope();
+            using var fixture = new OriginalDocumentsFixture();
+            string original = fixture.Stage("others/游戏存档/PAL3A/save/pal3a98.arc").Single();
+            var saves = Get<SaveManager>();
+            var progress = Get<GameSettings>().Progress;
+            int money = Get<InventoryManager>().GetTotalMoney();
+            progress.SetGameFinished(false);
+
+            var request = fixture.Queue(OriginalDocumentKind.Save);
+            yield return OriginalDocumentsOpen(OriginalDocumentKind.Save);
+            yield return OriginalDocumentsPressFiles(fixture);
+            request.Result = new OriginalDocumentSelection(OriginalDocumentStatus.Selected, new[] { original });
+            yield return OriginalDocumentsReleased(request);
+            Assert.That(saves.InspectCompletion(out var inherited, out var revision, out bool backup),
+                Is.EqualTo(SaveManager.CompletionAvailability.Available));
+            Assert.That(backup, Is.False);
+            Assert.That(inherited.Money, Is.EqualTo(saves.ParseOriginalCompletion(File.ReadAllBytes(original)).Inheritance.Money));
+            Assert.That(progress.HasFinished, Is.True);
+
+            // A failed preference commit leaves the slot on disk. Retry through
+            // the desktop file path and check that the archive is untouched.
+            progress.SetGameFinished(false);
+            Assert.That(saves.TryImportOriginalSave(original, () => Assert.Fail("A completion must not load the old scene.")), Is.True);
+            Assert.That(progress.HasFinished, Is.True);
+            Assert.That(saves.InspectCompletion(out _, out var after, out _), Is.EqualTo(SaveManager.CompletionAvailability.Available));
+            Assert.That(after.Matches(revision), Is.True);
+            Assert.That(fixture.ManualSlots(), Is.Empty);
+            Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money));
+            AssertQaAudioMuted();
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator OriginalDocumentsFolderIncludesNativeCompletionWithoutChangingWorldOrOverwriting98()
         {
             using var poses = new GhostEntryProcessIsolation();
@@ -392,6 +482,9 @@ namespace Pal3.Game.Tests
             int money = Get<InventoryManager>().GetTotalMoney();
             for (int attempt = 0; attempt < 2; attempt++)
             {
+                // Reimporting the identical folder must repair a missing FINISH
+                // preference even when every archive is already present.
+                Get<GameSettings>().Progress.SetGameFinished(false);
                 var request = fixture.Queue(OriginalDocumentKind.Save);
                 yield return OriginalDocumentsOpen(OriginalDocumentKind.Save);
                 yield return OriginalDocumentsPressFiles(fixture);
@@ -579,6 +672,7 @@ namespace Pal3.Game.Tests
             yield return Activate(ButtonFor("新的故事"), "mouse");
             yield return ReadyInheritanceChoice();
             yield return Activate(ButtonFor("继承通关进度"), "pad");
+            yield return WaitForSaveRows();
             yield return Activate(ButtonFor("读取进度"), "pad");
             yield return ReadyInheritanceChoice();
             yield return Activate(ButtonFor("继承并开始"), "mouse");

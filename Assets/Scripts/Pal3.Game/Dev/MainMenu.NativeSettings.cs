@@ -82,7 +82,7 @@ namespace Pal3.Game.Dev
         private void DrawSettingsCategories()
         {
             string[] categories = { "画面", "声音", "操作", "游戏", "数据与存档" };
-            string[] descriptions = { "显示 · 清晰度 · 光影", "音乐 · 音效", "视角 · 按键提示", "战斗 · 文字版本", "游戏资源 · 存档读取" };
+            string[] descriptions = { "显示 · 清晰度 · 光影", "音乐 · 音效", "视角 · 按键提示", "自动战斗 · 文字版本", "游戏资源 · 存档读取" };
             for (int i = 0; i < categories.Length; i++)
             {
                 var category = (SettingsCategory)i;
@@ -207,22 +207,36 @@ namespace Pal3.Game.Dev
 
         private void SettingsToggle(string title, string hint, Func<bool> get, Action<bool> set, bool enabled = true, bool rebuild = false)
         {
+            float y = SettingsRow(title, hint);
+            SettingsToggleButton(title, new Rect(574, y + 8, 174, 34), get, set, enabled, rebuild);
+        }
+
+        private Button SettingsToggleButton(string title, Rect bounds, Func<bool> get, Action<bool> set, bool enabled = true, bool rebuild = false)
+        {
+            return SettingsCycleButton(title, bounds, () => get() ? "开启" : "关闭", () => set(!get()), enabled, rebuild);
+        }
+
+        private Button SettingsCycleButton(string title, Rect bounds, Func<string> value, Action cycle, bool enabled = true, bool rebuild = false)
+        {
             Button button = null;
-            button = SettingsValue(title, hint, get() ? "开启" : "关闭", () =>
+            button = SettingsButton(title + "：" + value(), bounds, () =>
             {
-                set(!get());
+                cycle();
                 if (rebuild)
                 {
-                    _settingsFocus = title + "：" + (get() ? "开启" : "关闭");
+                    _settingsFocus = title + "：" + value();
                     ShowNativeSettingsPage();
                 }
                 else
                 {
-                    button.name = title + "：" + (get() ? "开启" : "关闭");
-                    button.GetComponentInChildren<TextMeshProUGUI>().text = get() ? "开启" : "关闭";
+                    string label = value();
+                    button.name = title + "：" + label;
+                    button.GetComponentInChildren<TextMeshProUGUI>().text = label;
                     button.GetComponent<NativeMenuControl>().Label = button.name;
                 }
-            }, enabled);
+            }, enabled: enabled);
+            button.GetComponentInChildren<TextMeshProUGUI>().text = value();
+            return button;
         }
 
         private void SettingsSlider(string title, string hint, float value, float minimum, float maximum,
@@ -264,7 +278,7 @@ namespace Pal3.Game.Dev
             {
                 SettingsToggle("卡通与实时光影", "重新启动后生效", () => _gameSettings.ToonRendering, v => _gameSettings.ToonRendering = v, rebuild: true);
                 bool enabled = _gameSettings.ToonRendering;
-                SettingsToggle("环境光遮蔽", enabled ? "加深墙角和物体接触处的阴影" : "需先开启卡通与实时光影", () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v, enabled);
+                SettingsToggle("环境光遮蔽", enabled ? "使用 GTAO 加深墙角和物体接触处的阴影" : "需先开启卡通与实时光影", () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v, enabled);
                 SettingsToggle("角色光照", "跟随场景光线明暗变化", () => _gameSettings.ToonCharacterLighting, v => _gameSettings.ToonCharacterLighting = v, enabled);
                 SettingsToggle("增强夜景火光", "加强灯笼与火焰照明", () => _gameSettings.ToonNightFireBoost, v => _gameSettings.ToonNightFireBoost = v, enabled);
                 SettingsToggle("火光投影", "动态阴影的运行开销较高", () => _gameSettings.ToonFireShadows, v => _gameSettings.ToonFireShadows = v, enabled);
@@ -278,21 +292,27 @@ namespace Pal3.Game.Dev
                 upscaling.IsReady ? UpscalingPolicy.Label(displayedMethod) : "正在检测设备", ShowSettingsUpscalers);
             if (_gameSettings.Upscaling != UpscalingMethod.Native)
             {
-                SettingsValue("清晰度", "质量档控制场景比例", QualityLabel(_gameSettings.UpscalingQuality), () =>
-                    ShowSettingsChoices("清晰度", Enum.GetValues(typeof(UpscalingQuality)).Cast<UpscalingQuality>().Select(value =>
+                bool adaptive = _displaySettings.Capabilities.Platform == DisplayPlatformKind.Android &&
+                    UpscalingPolicy.SupportsAdaptive(displayedMethod);
+                var quality = !adaptive && _gameSettings.UpscalingQuality == UpscalingQuality.Adaptive
+                    ? UpscalingQuality.Quality : _gameSettings.UpscalingQuality;
+                SettingsValue("清晰度", adaptive ? "动态档按帧率调整场景比例" : "质量档控制场景比例", QualityLabel(quality), () =>
+                    ShowSettingsChoices("清晰度", Enum.GetValues(typeof(UpscalingQuality)).Cast<UpscalingQuality>()
+                        .Where(value => adaptive || value != UpscalingQuality.Adaptive).Select(value =>
                         (QualityLabel(value), (Action)(() => _gameSettings.UpscalingQuality = value), string.Empty)).ToArray()));
                 if (_gameSettings.UpscalingQuality == UpscalingQuality.Custom)
                     SettingsSlider("渲染比例", "拖动松开后应用，文字保持清晰", _gameSettings.ResolutionScale, Math.Min(.5f, _gameSettings.ResolutionScale), 1,
                         value => _gameSettings.ResolutionScale = Mathf.Round(value * 100) / 100f, FormatResolutionScale, applyOnRelease: true);
             }
-            _nativeVSyncButton = SettingsValue("垂直同步", "减少画面撕裂", _displaySettings.Capabilities.CanConfigureVSync ?
-                _gameSettings.VSyncCount > 0 ? "开启" : "关闭" : "由系统管理", () =>
+            _nativeVSyncButton = SettingsValue("垂直同步", "减少画面撕裂", NativeVSyncValue(), () =>
                 {
                     _gameSettings.VSyncCount = _gameSettings.VSyncCount > 0 ? 0 : 1;
                     _settingsFocus = "垂直同步";
                     ShowNativeSettingsPage();
                 }, _displaySettings.Capabilities.CanConfigureVSync);
-            _nativeFrameRateButton = SettingsValue("帧率上限", "跟随屏幕或限制最高帧率", _gameSettings.TargetFrameRate < 0 ? "自动" : _gameSettings.TargetFrameRate + " 帧", () =>
+            string frameRateHint = _displaySettings.Capabilities.Platform == DisplayPlatformKind.IOS
+                ? "设置帧率上限，实际帧率由系统调节" : "跟随屏幕或限制最高帧率";
+            _nativeFrameRateButton = SettingsValue("帧率上限", frameRateHint, _gameSettings.TargetFrameRate < 0 ? "自动" : _gameSettings.TargetFrameRate + " 帧", () =>
                 ShowSettingsChoices("帧率上限", _displaySettings.AvailableRates.Select(rate =>
                     (rate < 0 ? "自动（跟随屏幕）" : rate + " 帧", (Action)(() => _gameSettings.TargetFrameRate = rate), string.Empty)).ToArray()));
             _settingsRuntimeLabel = SettingsText("Upscaling runtime", upscaling.Status(), new Rect(236, 538, 512, 16), 11, SettingsValueText);
@@ -301,6 +321,7 @@ namespace Pal3.Game.Dev
         private static string QualityLabel(UpscalingQuality quality) => quality switch
         {
             UpscalingQuality.Quality => "质量",
+            UpscalingQuality.Adaptive => "动态",
             UpscalingQuality.Balanced => "均衡",
             UpscalingQuality.Performance => "性能",
             _ => "自定义",
@@ -311,6 +332,8 @@ namespace Pal3.Game.Dev
             ShowSettingsChoices("超分辨率", UpscalingPolicy.Methods
                 .Where(method => string.IsNullOrEmpty(SettingsUpscaling.UnavailableReason(method)))
                 .Select(method => (UpscalingPolicy.Label(method), (Action)(() => _gameSettings.Upscaling = method), string.Empty)).ToArray());
+            if (_displaySettings.Capabilities.Platform == DisplayPlatformKind.Android)
+                SettingsText("Scaling hint", "持续战斗建议使用普通缩放。动态清晰度可随帧率调整。", new Rect(112, 488, 576, 18), 12, SettingsMuted);
             if (_displaySettings.Capabilities.Platform == DisplayPlatformKind.IOS)
                 SettingsText("MetalFX hint", "时域重建耗电较高。高帧率建议使用普通缩放。", new Rect(112, 488, 576, 18), 12, SettingsMuted);
         }
@@ -377,6 +400,8 @@ namespace Pal3.Game.Dev
             SettingsValue("按键提示", "只改变提示，不限制输入设备", PromptLabel(_gameSettings.InputPrompts), () =>
                 ShowSettingsChoices("按键提示", Enum.GetValues(typeof(InputPromptStyle)).Cast<InputPromptStyle>().Select(style =>
                     (PromptLabel(style), (Action)(() => _gameSettings.InputPrompts = style), string.Empty)).ToArray()));
+            SettingsToggle("手柄震动", "战斗命中、暴击与剧情震屏时震动", () => _gameSettings.GamepadVibration,
+                value => _gameSettings.GamepadVibration = value);
             InputPromptStyle active = _gameSettings.InputPrompts;
             if (active == InputPromptStyle.Automatic)
                 active = ServiceLocator.Instance.Get<InputManager>().GetLastActiveInputDevice() is Gamepad
@@ -387,7 +412,7 @@ namespace Pal3.Game.Dev
                 InputPromptStyle.Touch => "轻触分类切换设置\n轻触选项，拖动滑块调整\n轻触右上角 × 关闭",
                 _ => "点击分类，或用方向键选择\n点击选项或拖动滑块\nEsc 返回上一级",
             };
-            var helpLabel = SettingsText("Controls help", help, new Rect(236, 334, 512, 120), 14, SettingsMuted);
+            var helpLabel = SettingsText("Controls help", help, new Rect(236, 352, 512, 120), 14, SettingsMuted);
             helpLabel.lineSpacing = 10;
         }
 
@@ -402,7 +427,7 @@ namespace Pal3.Game.Dev
         private void DrawAutomaticBattleSetting(BattleManager battles)
         {
             bool enabled = _gameSettings.IsTurnBasedCombatEnabled;
-            const string disabledHint = "需先开启战斗；保留原有偏好";
+            const string disabledHint = "请在标题画面「逆天改命」的全局设置中开启战斗";
             if (_isInInitView || !battles.Progress.HasPersonalAutomation)
             {
                 SettingsToggle("自动战斗", enabled ? "全队自动行动，也可在队列中单独设置角色" : disabledHint,
@@ -425,8 +450,6 @@ namespace Pal3.Game.Dev
 
         private void DrawSettingsGame()
         {
-            SettingsToggle("开启战斗", "关闭后自动胜利并跳过战斗", () => _gameSettings.IsTurnBasedCombatEnabled,
-                value => _gameSettings.IsTurnBasedCombatEnabled = value, rebuild: true);
             var battles = ServiceLocator.Instance.Get<BattleManager>();
             DrawAutomaticBattleSetting(battles);
             SettingsValue("原版数据文字版本", "须与原版数据一致；重启生效", _gameSettings.Language == Language.SimplifiedChinese ? "简体中文" : "繁体中文", () =>

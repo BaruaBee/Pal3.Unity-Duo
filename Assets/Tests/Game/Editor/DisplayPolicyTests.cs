@@ -9,6 +9,7 @@ namespace Pal3.Game.Tests
     using System.Linq;
     using Engine.Display;
     using NUnit.Framework;
+    using Settings;
 
     public sealed class DisplayPolicyTests
     {
@@ -37,12 +38,43 @@ namespace Pal3.Game.Tests
             Assert.That(FrameRatePolicy.AvailableRates(Mobile(60, 165)), Is.EqualTo(new[] { -1, 30, 60, 165 }));
         }
 
-        [Test]
-        public void IOSOnlyOffersVerifiedCommonTargets()
+        [TestCase(120)]
+        [TestCase(119.88)]
+        public void ProMotionOffersAndSubmitsNinetyAsACap(double maximum)
         {
-            var ios = new DisplayCapabilities(DisplayPlatformKind.IOS, 120, new[] { new DisplayMode(0, 120) });
-            Assert.That(FrameRatePolicy.AvailableRates(ios), Is.EqualTo(new[] { -1, 30, 60, 120 }));
+            var ios = new DisplayCapabilities(DisplayPlatformKind.IOS, maximum, new[] { new DisplayMode(0, maximum, false) });
+            IReadOnlyList<int> rates = FrameRatePolicy.AvailableRates(ios);
+            Assert.That(rates, Is.EqualTo(new[] { -1, 30, 60, 90, 120 }));
+            Assert.That(FrameRatePolicy.NextRate(rates, 60), Is.EqualTo(90));
+            Assert.That(FrameRatePolicy.NextRate(rates, 90), Is.EqualTo(120));
+            FrameRatePlan plan = FrameRatePolicy.Resolve(ios, 90, 1);
+            Assert.That(plan.FrameRate, Is.EqualTo(90));
+            Assert.That(plan.VSyncCount, Is.Zero);
+            Assert.That(plan.Mode.RefreshRate, Is.EqualTo(maximum));
+            Assert.That(plan.PresentationRate, Is.EqualTo(60), "Use conservative pacing for adaptive quality.");
             Assert.That(FrameRatePolicy.Resolve(ios, 40, 1).FrameRate, Is.EqualTo(40), "Explicit legacy targets still adapt.");
+        }
+
+        [Test]
+        public void SavedNinetyCapSurvivesAnIosRefreshLimitAndResume()
+        {
+            var platform = new FakePlatform { Capabilities = new DisplayCapabilities(DisplayPlatformKind.IOS, 60, null) };
+            using var display = new DisplayController(platform);
+            display.Update(0, 90, 1);
+            Assert.That(display.AvailableRates, Is.EqualTo(new[] { -1, 30, 60 }));
+            Assert.That(display.Plan.FrameRate, Is.EqualTo(60));
+            platform.Capabilities = new DisplayCapabilities(DisplayPlatformKind.IOS, 120, null);
+            display.Invalidate();
+            display.Update(.1, 90, 1);
+            Assert.That(display.AvailableRates.Contains(90), Is.True);
+            Assert.That(display.Plan.FrameRate, Is.EqualTo(90));
+            Assert.That(display.AdaptedFrameRate, Is.EqualTo(60));
+            display.Update(.2, -1, 1);
+            Assert.That(display.Plan.FrameRate, Is.EqualTo(120));
+            platform.Capabilities = new DisplayCapabilities(DisplayPlatformKind.IOS, 60, null);
+            display.Update(2, 90, 1);
+            Assert.That(display.AvailableRates.Contains(90), Is.False);
+            Assert.That(display.Plan.FrameRate, Is.EqualTo(60));
         }
 
         [Test]
@@ -213,6 +245,55 @@ namespace Pal3.Game.Tests
             FrameRatePlan plan = FrameRatePolicy.Resolve(capabilities, -1, 2);
             Assert.That(plan.FrameRate, Is.EqualTo(expectedRate));
             Assert.That(plan.VSyncCount, Is.EqualTo(expectedVSync));
+        }
+
+        [Test]
+        public void AdaptiveRequiresSustainedLoadThenLongerRecovery()
+        {
+            var adaptive = new AdaptiveResolution();
+            using var display = new DisplayController(new FakePlatform { Capabilities = Mobile(60) });
+            display.Update(0, 60, 0);
+            for (int i = 0; i < 10; i++)
+            {
+                for (int j = 0; j < 30; j++)
+                    adaptive.Sample(1d / 30, display);
+                adaptive.Sample(.5, display);
+            }
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Quality));
+            // Stop exactly at the drop. Slow frames left in the next window
+            // would delay recovery by a window even after frame rate improves.
+            for (int i = 0; i < 65 && adaptive.Quality == UpscalingQuality.Quality; i++)
+                adaptive.Sample(1d / 30, display);
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Balanced));
+            for (int i = 0; i < 300; i++)
+                adaptive.Sample(1d / 60, display);
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Balanced));
+            for (int i = 0; i < 350; i++)
+                adaptive.Sample(1d / 60, display);
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Quality));
+            display.Update(20, 30, 0);
+            for (int i = 0; i < 150; i++)
+                adaptive.Sample(1d / 30, display);
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Quality));
+        }
+
+        [Test]
+        public void AdaptiveWaitsForTheRequestedRefreshModeToBecomeActive()
+        {
+            var platform = new FakePlatform { Capabilities = Mobile(60, 120) };
+            using var display = new DisplayController(platform);
+            display.Update(0, 120, 0);
+            Assert.That(display.Plan.FrameRate, Is.EqualTo(120));
+            var adaptive = new AdaptiveResolution();
+            for (int i = 0; i < 360; i++)
+                adaptive.Sample(1d / 60, display);
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Quality));
+
+            platform.Capabilities = Mobile(120, 60);
+            display.Update(6, 120, 0);
+            for (int i = 0; i < 130; i++)
+                adaptive.Sample(1d / 60, display);
+            Assert.That(adaptive.Quality, Is.EqualTo(UpscalingQuality.Balanced));
         }
 
         private sealed class FakePlatform : IDisplayPlatform

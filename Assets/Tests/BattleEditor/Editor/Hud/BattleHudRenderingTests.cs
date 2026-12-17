@@ -23,6 +23,10 @@ namespace Pal3.BattleEditor.Tests
     [Category("OffscreenGraphics")]
     public sealed partial class BattleHudRenderingTests
     {
+        private static bool IsRecoveryItem(BattleAbilityDefinition item) =>
+            item.Revives || item.Attributes.Any(effect => effect.Attribute <= 2 &&
+                (effect.Mode == BattleValueMode.RecoverToMax || effect.Value > 0));
+
         private sealed class Canvas : IDisposable
         {
             public static readonly Vector2 Size = new(1320, 920);
@@ -33,6 +37,7 @@ namespace Pal3.BattleEditor.Tests
             public Rect Area;
             public Vector4 SafeInsets = new(13, 9, 17, 11);
             public bool Touch;
+            public float? MenuScale;
             public bool Enabled = true, InputFocus = true;
             public bool DrawWorld;
 #if PAL3A
@@ -154,7 +159,9 @@ namespace Pal3.BattleEditor.Tests
                 try
                 {
                     using (new EditorGUI.DisabledScope(!Enabled))
-                        View.Draw(Editor.Battle, Editor.Data, Editor.Preview, Area, () => { }, actor => SelectedActor = actor, SafeInsets, interaction: new BattleHudInteractionProfile(Touch));
+                        View.Draw(Editor.Battle, Editor.Data, Editor.Preview, Area, () => { }, actor => SelectedActor = actor, SafeInsets, interaction: MenuScale.HasValue
+                            ? new BattleHudInteractionProfile(Touch, MenuScale.Value)
+                            : new BattleHudInteractionProfile(Touch));
                 }
                 finally
                 {
@@ -308,18 +315,68 @@ namespace Pal3.BattleEditor.Tests
             var viewport = new BattleHudViewport(canvas.Area, new Vector4(13, 9, 17, 11));
             float left = viewport.SafeRect.center.x - viewport.SafeRect.height * (8f / 9f);
             var controlsField = typeof(BattleHudView).GetField("_hitControls", BindingFlags.Instance | BindingFlags.NonPublic);
-            foreach (bool touch in new[] { false, true })
+            var profiles = new (bool touch, float? menuScale, float scale)[]
+            {
+                (false, null, 1f),
+                (true, null, 1.4f),
+                (true, 1.3f, 1.3f)
+            };
+            foreach (var (touch, menuScale, scale) in profiles)
             {
                 canvas.Touch = touch;
+                canvas.MenuScale = menuScale;
                 canvas.Paint();
                 var controls = (System.Collections.Generic.List<(string Id, Rect Rect)>)controlsField.GetValue(canvas.View);
                 Rect attack = controls.Single(control => control.Id == "attack").Rect;
-                float scale = new BattleHudInteractionProfile(touch).ScaleFor(viewport);
+                Assert.That(attack.width, Is.EqualTo(46 * scale).Within(.001));
+                Assert.That(attack.height, Is.EqualTo(46 * scale).Within(.001));
                 Vector2 point = viewport.ToViewport(attack.center);
                 Assert.That(point.x, Is.EqualTo(left + 86 * scale * viewport.Scale).Within(.001));
-                Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerMove, 83, point), Is.True);
+                Assert.That(point.y, Is.EqualTo(viewport.SafeRect.yMax - (118 + 78 * scale) * viewport.Scale).Within(.001));
+                Assert.That(canvas.View.SendMouseHover(point, simulateTouch: touch), Is.True);
                 Assert.That(canvas.View.Presenter.FocusedId, Is.EqualTo("attack"));
             }
+        }
+
+        [TestCase(Battle.Presentation.BattleHudPage.Items)]
+        [TestCase(Battle.Presentation.BattleHudPage.Magic)]
+        public void CategoryFocusDoesNotLightAnotherTab(Battle.Presentation.BattleHudPage page)
+        {
+            using var editor = new BattleEditorSession();
+            editor.Load(DataRoot(), 936);
+            var scenario = new BattleScenario { Variant = BattleData.Variant, Scene = editor.Data.Scenes.First(), DataFingerprint = editor.Data.Fingerprint, Encounter = BattleEncounter.AllyAmbush };
+            scenario.Participants.Add(editor.Data.CreateTestParticipant(101, BattleSide.Ally, BattleSlot.Water));
+            int enemy = editor.Data.Database.CombatActorInfos.Keys.First(id => BattleAnimationCatalog.IsBasicEnemy(editor.Data, id));
+            scenario.Participants.Add(editor.Data.CreateParticipant(enemy, BattleSide.Enemy, BattleSlot.Water));
+            editor.StartBattle(scenario);
+            editor.Preview.Audio.Muted = editor.Preview.Effects.Muted = true;
+            using var canvas = new Canvas(editor) { Area = new Rect(40, 70, 800, 600), Touch = true };
+            var viewport = new BattleHudViewport(canvas.Area, canvas.SafeInsets);
+            var presenter = canvas.View.Presenter;
+            presenter.Synchronize(editor.Battle);
+            presenter.Open(page);
+            canvas.Paint();
+            var controls = (System.Collections.Generic.List<(string Id, Rect Rect)>)typeof(BattleHudView)
+                .GetField("_hitControls", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(canvas.View);
+            Vector2 Center(int index) => viewport.ToViewport(controls.Single(c => c.Id == "category:" + index).Rect.center);
+            foreach (int index in new[] { 1, 2, 0 })
+            {
+                Vector2 point = Center(index);
+                Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 55, point), Is.True);
+                Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerUp, 55, point), Is.True);
+                canvas.Paint();
+                Assert.That(presenter.Category, Is.EqualTo(index));
+                int other = (index + 1) % 3;
+                Assert.That(presenter.SetFocus("category:" + index), Is.True);
+                canvas.Paint();
+                Rect sample = new(Center(other) - Vector2.one * 10, Vector2.one * 20);
+                Color32[] normal = canvas.ReadPixels(sample);
+                Assert.That(normal, Is.Not.Empty);
+                Assert.That(presenter.SetFocus("category:" + other), Is.True);
+                canvas.Paint();
+                Assert.That(canvas.ReadPixels(sample), Is.EqualTo(normal), "Focus alone must not draw a second selected tab.");
+            }
+            canvas.Capture("Category", page.ToString());
         }
 
         [Test]
@@ -382,7 +439,9 @@ namespace Pal3.BattleEditor.Tests
             int enemy = editor.Data.Database.CombatActorInfos.Keys.First(id => BattleAnimationCatalog.IsBasicEnemy(editor.Data, id));
             scenario.Participants.Add(editor.Data.CreateParticipant(enemy, BattleSide.Enemy, BattleSlot.Water));
             scenario.Items = editor.Data.Database.GameItemInfos.Values.Where(item => item.Type == Core.Contract.Enums.ItemType.Healing && item.Id != 6201)
-                .Take(hiddenIndex).Select(item => new BattleItem { Id = checked((int)item.Id) }).ToList();
+                .Select(BattleDefinitionCompiler.Item)
+                .Where(IsRecoveryItem)
+                .Take(hiddenIndex).Select(item => new BattleItem { Id = item.Id }).ToList();
             Assert.That(scenario.Items.Count, Is.EqualTo(hiddenIndex));
             scenario.Items.Add(new BattleItem { Id = 6201 });
             editor.StartBattle(scenario);
@@ -540,7 +599,11 @@ namespace Pal3.BattleEditor.Tests
             canvas.View.Presenter.Synchronize(editor.Battle);
             canvas.View.Presenter.Open(Battle.Presentation.BattleHudPage.Items);
             var abilities = canvas.View.Presenter.Abilities();
-            Assert.That(abilities.Count, Is.EqualTo(healingItems.Count));
+            // Type 1 also includes status-only items. Only recovery items appear on this tab.
+            var recoveryIds = healingItems.Select(item => editor.Battle.Definitions.Items[item.Id])
+                .Where(IsRecoveryItem)
+                .Select(item => item.Id);
+            Assert.That(abilities.Select(row => row.Definition.Id), Is.EquivalentTo(recoveryIds));
 
             Rect list = BattleHudText.ListBounds(Battle.Presentation.BattleHudPage.Items, pal3A);
             int maxVisibleRows = Mathf.FloorToInt((list.height - 2) / 19f) + 1;
@@ -563,7 +626,9 @@ namespace Pal3.BattleEditor.Tests
 
             // 2. Keyboard/gamepad navigation past the visible window scrolls focus into view and confirms the off-screen row.
             canvas.View.TakeNavigationInput(editor.Battle);
-            int targetIndex = Math.Min(abilities.Count - 1, maxVisibleRows + 4);
+            // Leave room to scroll by two more rows with touch.
+            int targetIndex = Math.Min(abilities.Count - 3, maxVisibleRows + 2);
+            Assert.That(targetIndex, Is.GreaterThanOrEqualTo(maxVisibleRows));
             for (int step = 0; step < targetIndex; step++)
                 Assert.That(canvas.View.SendIntent(new Battle.Presentation.BattleHudIntent(Battle.Presentation.BattleHudIntentKind.Navigate, direction: Battle.Presentation.BattleHudDirection.Down)), Is.True);
             string expectedFocus = abilities[targetIndex].ControlId;
@@ -587,17 +652,29 @@ namespace Pal3.BattleEditor.Tests
             }
 
             // 4. Touch drag scrolling moves the viewport, draws only the newly visible slice, and allows tapping a newly scrolled-in row.
+            canvas.Paint();
+            Rect desktopPanel = (Rect)typeof(BattleHudView).GetField("_touchPanel", flags).GetValue(canvas.View);
             canvas.Touch = true;
             canvas.Paint();
             float scrollBeforeTouch = ((Vector2)typeof(BattleHudView).GetField("_listScroll", flags).GetValue(canvas.View)).y;
             Rect touchPanel = (Rect)typeof(BattleHudView).GetField("_touchPanel", flags).GetValue(canvas.View);
+            Assert.That(touchPanel.height, Is.GreaterThanOrEqualTo(desktopPanel.height * 1.5f));
+            // Drag by one and a half rows so fixed grid lines would cross the text.
+            float rowHeight = touchPanel.width / list.width * 19f;
             Vector2 start = touchPanel.center;
+            Vector2 end = start + Vector2.down * (1.5f * rowHeight);
             Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerDown, 51, start), Is.True);
-            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerMove, 51, start + new Vector2(0, -60)), Is.True);
+            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerMove, 51, end), Is.True);
             canvas.Paint();
             Assert.That(canvas.View.Presenter.Page, Is.EqualTo(Battle.Presentation.BattleHudPage.Items));
-            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerUp, 51, start + new Vector2(0, -60)), Is.True);
+            canvas.Capture("Drag", "touch");
+            // Sample the blank area between the name and quantity columns.
+            byte DarkestGreen(float row) => canvas.ReadPixels(new Rect(touchPanel.center.x, touchPanel.y + row * rowHeight - 4, 8, 8))
+                .Min(pixel => pixel.g);
+            Assert.That(DarkestGreen(1.5f) + 20, Is.LessThan(DarkestGreen(1f)), "Only the moving rule should remain.");
+            Assert.That(canvas.View.SendPointer(Battle.Presentation.BattleHudIntentKind.PointerUp, 51, end), Is.True);
             canvas.Paint();
+            canvas.Capture("Drag", "released");
             Vector2 scrollAfterTouch = (Vector2)typeof(BattleHudView).GetField("_listScroll", flags).GetValue(canvas.View);
             Assert.That(scrollAfterTouch.y % 19f, Is.EqualTo(0f).Within(.001f), "A released list must not leave two clipped rows.");
             Assert.That(scrollAfterTouch.y, Is.GreaterThan(scrollBeforeTouch), "Touch drag must scroll the virtualized item list.");
@@ -1226,10 +1303,10 @@ namespace Pal3.BattleEditor.Tests
             var healingItems = editor.Data.Database.GameItemInfos.Values
                 .Where(item => item.Type == Core.Contract.Enums.ItemType.Healing)
                 .OrderBy(item => item.Id)
+                .Select(BattleDefinitionCompiler.Item)
+                .Where(IsRecoveryItem)
                 .Take(20)
                 .ToList();
-            Assert.That(healingItems.Count, Is.GreaterThanOrEqualTo(14),
-                "Expected enough real healing items to require scrolling in both variants.");
 
             var throwableItems = editor.Data.Database.GameItemInfos.Values
                 .Where(item => item.Type == Core.Contract.Enums.ItemType.Throwable)
@@ -1241,7 +1318,11 @@ namespace Pal3.BattleEditor.Tests
 
             Rect itemListBounds = BattleHudText.ListBounds(Battle.Presentation.BattleHudPage.Items, pal3A);
             int visibleItemRows = Mathf.FloorToInt((itemListBounds.height - 2) / 19f);
+            // PAL3 has 13 recovery items. Reserve three tail rows for depletion
+            // and require the remembered row to start entirely outside the viewport.
             int offscreenItemIndex = Math.Min(healingItems.Count - 4, visibleItemRows + 4);
+            Assert.That(offscreenItemIndex, Is.GreaterThan(visibleItemRows),
+                "The remembered item must require scrolling, even with a partially visible row.");
 
             BattleScenario CreateScenario()
             {
@@ -1275,7 +1356,7 @@ namespace Pal3.BattleEditor.Tests
                 {
                     scenario.Items.Add(new BattleItem
                     {
-                        Id = checked((int)healingItems[i].Id),
+                        Id = healingItems[i].Id,
                         Count = i > offscreenItemIndex ? 1 : 99,
                     });
                 }

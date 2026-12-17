@@ -8,6 +8,7 @@ namespace Pal3.Game.Tests
     using System.Collections;
     using System.Collections.Generic;
     using System.Linq;
+    using Actor.Controllers;
     using Command.Extensions;
     using Core.Contract.Enums;
     using Core.DataReader.Scn;
@@ -268,9 +269,99 @@ namespace Pal3.Game.Tests
 #endif
 
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator SavePointTouchDirectLeftHalfTapIgnoresCancellationAndOpensNearbyPoint()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = LoadSavingPointScene();
+            var (point, player) = PositionForSavingPoint(scene, 3f, 4f);
+#elif PAL3A
+            var scene = SceneStorageLoad("m01", "2");
+            var point = (SavingPointObject)scene.GetSceneObject(28);
+            var player = scene.GetActorGameEntity(0);
+            player.Transform.Position = scene.GetTilemap().GetWorldPosition(new Vector2Int(95, 31), 0);
+#endif
+            player.Transform.Forward = player.Transform.Position - point.GetGameEntity().Transform.Position;
+            yield return Get<global::Pal3.Game.Camera.CameraManager>().FadeForRest(fadeIn: true, out _);
+            using var input = FieldInputScope.Begin();
+            var touch = input.AddDevice<Touchscreen>();
+            var field = (FieldControlView)Field(Get<TouchControlUIManager>(), "_view");
+            yield return null;
+            var camera = Camera.main;
+            var previous = camera.transform.position;
+            var rotation = camera.transform.rotation;
+            Vector3 target = point.GetGameEntity().Transform.Position + Vector3.up * .4f;
+            Vector2 Aim()
+            {
+                camera.transform.position = target + new Vector3(6, 7, -9);
+                camera.transform.LookAt(target);
+                camera.transform.position += camera.transform.right * 2f;
+                return camera.WorldToScreenPoint(target);
+            }
+            // Keep the point on the left when the follow camera moves at the end of the frame.
+            var cameraManager = Get<global::Pal3.Game.Camera.CameraManager>();
+            bool follow = (bool)Field(cameraManager, "_cameraFollowPlayer");
+            int taps = 0;
+            void CountTap(Vector2 origin) => taps++;
+            field.Joystick.Tapped += CountTap;
+            cameraManager.Execute(new Core.Command.SceCommands.CameraFollowPlayerCommand(0));
+            try
+            {
+                for (int id = 300; id <= 302; id++)
+                {
+                    Vector2 tap = Aim();
+                    Assert.That(tap.x, Is.InRange(1f, Screen.width * .5f - 1));
+                    InputSystem.QueueStateEvent(touch, new TouchState
+                    {
+                        touchId = id,
+                        position = tap,
+                        phase = UnityEngine.InputSystem.TouchPhase.Began,
+                    });
+                    yield return null;
+                    Assert.That(field.Joystick.HasCapture, Is.True);
+                    if (id == 300)
+                    {
+                        InputSystem.QueueStateEvent(touch, new TouchState
+                        {
+                            touchId = id,
+                            position = tap + Vector2.right * 25,
+                            phase = UnityEngine.InputSystem.TouchPhase.Moved,
+                        });
+                        yield return null;
+                    }
+                    InputSystem.QueueStateEvent(touch, new TouchState
+                    {
+                        touchId = id,
+                        position = tap,
+                        phase = id == 301 ? UnityEngine.InputSystem.TouchPhase.Canceled : UnityEngine.InputSystem.TouchPhase.Ended,
+                    });
+                    yield return null;
+                    if (id != 302)
+                    {
+                        Assert.That(taps, Is.Zero);
+                        Assert.That(Get<MainMenu>().IsOpen, Is.False);
+                        Assert.That(Get<PlayerGamePlayManager>().IsApproachingSavingPoint, Is.False);
+                    }
+                }
+                Assert.That(taps, Is.EqualTo(1));
+                Assert.That(Get<MainMenu>().IsOpen || Get<PlayerGamePlayManager>().IsApproachingSavingPoint, Is.True);
+                yield return Wait(() => Get<MainMenu>().IsOpen, "direct left-half save point tap");
+            }
+            finally
+            {
+                cameraManager.Execute(new Core.Command.SceCommands.CameraFollowPlayerCommand(follow ? 1 : 0));
+                field.Joystick.Tapped -= CountTap;
+                camera.transform.SetPositionAndRotation(previous, rotation);
+                Call(Get<PlayerGamePlayManager>(), "CancelSavingPointApproach");
+                Get<MainMenu>().CloseServiceMenu();
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator SavePointTouchRightHalfTapOpensNearbyPointWithoutPreciseFacing()
         {
-            yield return GameplayFeedbackFocusGameView();
+            if (!Application.isBatchMode)
+                yield return GameplayFeedbackFocusGameView();
             yield return BootAndEnter();
             GameScene scene = LoadSavingPointScene();
             var (point, player) = PositionForSavingPoint(scene, 5.4f, 6.3f,
@@ -285,8 +376,19 @@ namespace Pal3.Game.Tests
             Assert.That((bool)Call(gameplay, "TrySelectNearbyTouchSavingPoint", selection), Is.True);
             Assert.That(selection[0], Is.SameAs(point));
             yield return Get<global::Pal3.Game.Camera.CameraManager>().FadeForRest(fadeIn: true, out _);
-            yield return GameplayFeedbackFocusGameView();
-            var touch = InputSystem.AddDevice<Touchscreen>();
+            if (!Application.isBatchMode)
+                yield return GameplayFeedbackFocusGameView();
+            using var input = FieldInputScope.Begin();
+            var manager = Get<global::Pal3.Game.Input.InputManager>();
+            var mouse = input.AddDevice<Mouse>(makeActive: false);
+            var parked = new Vector2(Screen.width * .25f, Screen.height * .6f);
+            InputSystem.QueueStateEvent(mouse, new MouseState { position = parked });
+            yield return NaturalOpeningInputUpdate();
+            manager.RecordActiveDevice(Keyboard.current);
+            var field = (FieldControlView)Field(Get<TouchControlUIManager>(), "_view");
+            Assert.That(field.TouchVisible, Is.False);
+            Assert.That(field.Joystick.enabled, Is.True, "The hidden joystick must stay registered across device switches.");
+            var touch = input.AddDevice<Touchscreen>(makeActive: false);
             try
             {
                 Vector2 wake = new(Screen.width * .1f, Screen.height * .4f);
@@ -298,6 +400,9 @@ namespace Pal3.Game.Tests
                 });
                 yield return null;
                 yield return null;
+                Assert.That(manager.GetLastActiveInputDevice(), Is.SameAs(touch));
+                Assert.That(field.TouchVisible, Is.True);
+                Assert.That(field.Joystick.HasCapture, Is.True, "The first touch must also engage the joystick.");
                 InputSystem.QueueStateEvent(touch, new TouchState
                 {
                     touchId = 310,
@@ -306,13 +411,11 @@ namespace Pal3.Game.Tests
                 });
                 yield return null;
                 yield return null;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = parked + Vector2.right * 16f });
+                yield return NaturalOpeningInputUpdate();
+                Assert.That(manager.GetLastActiveInputDevice(), Is.SameAs(mouse), "Real mouse movement must still take over.");
+                Assert.That(field.TouchVisible, Is.False);
                 Vector2 tap = new(Screen.width * .75f, Screen.height * .4f);
-                var hits = new List<RaycastResult>();
-                EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = tap }, hits);
-                Debug.Log("Savepoint touch targets: " + string.Join(" > ", hits.Select(hit => hit.gameObject.name)));
-                Assert.That(hits.Count, Is.GreaterThan(0));
-                Assert.That(hits[0].gameObject.GetComponentInParent<FieldTouchInteractionArea>(), Is.Not.Null,
-                    "The real right-half interaction area must receive this tap.");
                 InputSystem.QueueStateEvent(touch, new TouchState
                 {
                     touchId = 311,
@@ -320,7 +423,15 @@ namespace Pal3.Game.Tests
                     position = tap,
                 });
                 yield return null;
-                yield return null;
+                Assert.That(field.InteractionArea.HasCapture, Is.True, "The first tap after mouse input must reach the interaction area.");
+                Assert.That(manager.GetLastActiveInputDevice(), Is.SameAs(touch));
+                Assert.That(field.TouchVisible, Is.True);
+                var hits = new List<RaycastResult>();
+                EventSystem.current.RaycastAll(new PointerEventData(EventSystem.current) { position = tap }, hits);
+                Debug.Log("Savepoint touch targets: " + string.Join(" > ", hits.Select(hit => hit.gameObject.name)));
+                Assert.That(hits.Count, Is.GreaterThan(0));
+                Assert.That(hits[0].gameObject.GetComponentInParent<FieldTouchInteractionArea>(), Is.Not.Null,
+                    "The real right-half interaction area must receive this tap.");
                 InputSystem.QueueStateEvent(touch, new TouchState
                 {
                     touchId = 311,
@@ -334,7 +445,6 @@ namespace Pal3.Game.Tests
             }
             finally
             {
-                InputSystem.RemoveDevice(touch);
                 Call(gameplay, "CancelSavingPointApproach");
                 Get<MainMenu>().CloseServiceMenu();
             }
@@ -355,34 +465,30 @@ namespace Pal3.Game.Tests
             }
             var (point, player) = PositionForSavingPoint(scene, 5.4f, 6.3f, CanInstallBlockedApproach);
             var gameplay = Get<PlayerGamePlayManager>();
-            byte times = point.ObjectInfo.Times;
-            byte layer = point.ObjectInfo.LayerIndex;
+            var movement = player.GetComponent<ActorMovementController>();
+            int layer = movement.GetCurrentLayerIndex();
+            var originalInfo = point.ObjectInfo;
+            object[] candidateSelection = { null };
+            Call(gameplay, "TrySelectNearbyTouchSavingPoint", candidateSelection);
+            Assert.That(candidateSelection[0], Is.SameAs(point));
             try
             {
-                var updatedInfo = point.ObjectInfo;
-                updatedInfo.Times = 0;
-                point.ObjectInfo = updatedInfo;
-                object[] selection = { null };
-                Call(gameplay, "TrySelectNearbyTouchSavingPoint", selection);
-                Assert.That(selection[0], Is.Not.SameAs(point));
-                var updatedInfo2 = point.ObjectInfo;
-                updatedInfo2.Times = times;
-                point.ObjectInfo = updatedInfo2;
-                var updatedInfo3 = point.ObjectInfo;
-                updatedInfo3.LayerIndex = (byte)(layer + 1);
-                point.ObjectInfo = updatedInfo3;
-                selection = new object[] { null };
-                Call(gameplay, "TrySelectNearbyTouchSavingPoint", selection);
-                Assert.That(selection[0], Is.Not.SameAs(point));
+                var exhausted = originalInfo;
+                exhausted.Times = 0;
+                point.ObjectInfo = exhausted;
+                Call(gameplay, "TrySelectNearbyTouchSavingPoint", candidateSelection);
+                Assert.That(candidateSelection[0], Is.Not.SameAs(point));
+
+                // Static points can resolve to the actual floor even with incorrect SCN metadata.
+                point.ObjectInfo = originalInfo;
+                movement.SetNavLayer(layer == 0 ? 1 : 0);
+                Call(gameplay, "TrySelectNearbyTouchSavingPoint", candidateSelection);
+                Assert.That(candidateSelection[0], Is.Not.SameAs(point));
             }
             finally
             {
-                var updatedInfo4 = point.ObjectInfo;
-                updatedInfo4.Times = times;
-                point.ObjectInfo = updatedInfo4;
-                var updatedInfo5 = point.ObjectInfo;
-                updatedInfo5.LayerIndex = layer;
-                point.ObjectInfo = updatedInfo5;
+                point.ObjectInfo = originalInfo;
+                movement.SetNavLayer(layer);
             }
             var tiles = scene.GetTilemap().GetLayer(layer).Tiles;
             Assert.That(BlockSavingPointApproachRegion(scene, point, player.Transform.Position, out var original, out _), Is.True);

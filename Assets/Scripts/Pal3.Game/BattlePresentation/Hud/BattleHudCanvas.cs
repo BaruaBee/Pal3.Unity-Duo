@@ -11,7 +11,11 @@ namespace Pal3.BattleEditor
 
     public readonly struct BattleHudCanvas : IDisposable
     {
-        private static readonly Dictionary<(bool Playing, bool ProSkin, int Size, Color Color, bool Tight, bool Wrap, TextAnchor? Alignment), GUIStyle> Labels = new();
+        private static readonly Dictionary<(bool Playing, bool ProSkin, int Size, Color Color,
+            (bool Tight, bool Wrap, bool Vital) Format, TextAnchor? Alignment), GUIStyle> Labels = new();
+
+        internal static GUIStyle VitalStyle(int size) => LabelStyle(size, Color.white, tight: true, vital: true);
+
         private static readonly Color VitalOutlineColor = new(0.02f, 0.025f, 0.04f, 0.97f);
         private static readonly Vector2[] VitalOutlineDirections =
         {
@@ -52,8 +56,61 @@ namespace Pal3.BattleEditor
 
         internal static Rect ScaleRect(Rect rect, float scale) => new(rect.position * scale, rect.size * scale);
 
-        public static void DrawVitalNumber(Rect track, int value, string kind, float scale = 1f)
+        // One entry per visible gauge. A changing value replaces its previous
+        // content instead of growing a cache for every number seen in combat.
+        internal sealed class VitalLabel
         {
+            private int _value;
+            private GUIStyle _measuredStyle;
+            private Font _font;
+            private float _width;
+            private GUIStyle _baselineStyle;
+            private Font _baselineFont;
+            private float _baseline;
+
+            internal GUIContent Content { get; } = new();
+
+            internal float Measure(int value, GUIStyle style)
+            {
+                if (_measuredStyle == null || _value != value)
+                {
+                    Content.text = value.ToString();
+                    _value = value;
+                    _baselineStyle = null;
+                    _measuredStyle = null;
+                }
+                if (_measuredStyle != style || _font != style.font)
+                {
+                    _width = style.CalcSize(Content).x;
+                    _measuredStyle = style;
+                    _font = style.font;
+                }
+                return _width;
+            }
+
+            internal float Baseline(GUIStyle style)
+            {
+                if (_baselineStyle != style || _baselineFont != style.font)
+                {
+                    _baseline = VitalBaseline(Content.text, style);
+                    _baselineStyle = style;
+                    _baselineFont = style.font;
+                }
+                return _baseline;
+            }
+        }
+
+        public static void DrawVitalNumber(Rect track, int value, string kind, float scale = 1f) =>
+            DrawVitalNumber(track, value, kind, scale, null);
+
+        internal static void DrawVitalNumber(Rect track, int value, string kind, float scale, VitalLabel label)
+        {
+            // These digits are passive, fixed-position graphics. They do not
+            // participate in IMGUI hit testing, layout or tooltip handling.
+            if (Event.current?.type != EventType.Repaint)
+                return;
+
+            label ??= new VitalLabel();
             // CCBDisplayChain::ShowRoleState uses the progress control display value. Both
             // state/result callers publish these offsets. Keep the native baseline
             // with larger bold, pale-colored digits and a dark outline for mobile readability.
@@ -63,43 +120,37 @@ namespace Pal3.BattleEditor
             Color color = kind == "GP" ? new Color32(172, 228, 255, 255) : kind == "MP" ? new Color32(215, 171, 255, 255) : new Color32(255, 189, 163, 255);
             Rect number = new(track.x + x, track.y + 5 - 26f, track.width - x, 26f);
             Rect rect = ScaleRect(number, scale);
-            string text = value.ToString();
             int fontSize = Math.Max(1, Mathf.RoundToInt(20 * scale));
             // Keep the bundled label font. Measuring Unity's built-in font can synchronously
             // enumerate every system font on the first iOS battle frame.
-            var style = new GUIStyle(LabelStyle(fontSize, Color.white, tight: true))
-            {
-                clipping = TextClipping.Overflow,
-                fontStyle = FontStyle.Bold
-            };
-            float textWidth = style.CalcSize(new GUIContent(text)).x;
+            GUIStyle style = VitalStyle(fontSize);
+            float textWidth = label.Measure(value, style);
+            GUIContent content = label.Content;
             if (rect.width > 0 && textWidth > rect.width)
-                style.fontSize = Math.Max(1, Mathf.FloorToInt(fontSize * rect.width / textWidth));
-            rect = AlignVitalNumber(rect, track.y * scale, text, style);
+                style = VitalStyle(Math.Max(1, Mathf.FloorToInt(fontSize * rect.width / textWidth)));
+            float baseline = label.Baseline(style);
+            if (float.IsFinite(baseline))
+                rect.y = track.y * scale + baseline;
 
             Color previousColor = GUI.color;
             try
             {
-                if (Event.current == null || Event.current.type == EventType.Repaint)
+                Vector2 offset = VitalOutlineOffset();
+                GUI.color = previousColor * VitalOutlineColor;
+                for (int i = 0; i < VitalOutlineDirections.Length; i++)
                 {
-                    Vector2 offset = VitalOutlineOffset();
-                    GUI.color = previousColor * VitalOutlineColor;
-                    for (int i = 0; i < VitalOutlineDirections.Length; i++)
-                    {
-                        Vector2 direction = VitalOutlineDirections[i];
-                        GUI.Label(
-                            new Rect(
-                                rect.x + direction.x * offset.x,
-                                rect.y + direction.y * offset.y,
-                                rect.width,
-                                rect.height),
-                            text,
-                            style);
-                    }
+                    Vector2 direction = VitalOutlineDirections[i];
+                    style.Draw(
+                        new Rect(
+                            rect.x + direction.x * offset.x,
+                            rect.y + direction.y * offset.y,
+                            rect.width,
+                            rect.height),
+                        content, false, false, false, false);
                 }
 
                 GUI.color = previousColor * color;
-                GUI.Label(rect, text, style);
+                style.Draw(rect, content, false, false, false, false);
             }
             finally
             {
@@ -107,7 +158,7 @@ namespace Pal3.BattleEditor
             }
         }
 
-        private static Rect AlignVitalNumber(Rect rect, float inkBottom, string text, GUIStyle style)
+        private static float VitalBaseline(string text, GUIStyle style)
         {
             // Anchor the visible digit ink, not the top of the font's line box.
             // Recalculate after width fitting so shorter glyphs keep the same baseline.
@@ -120,9 +171,7 @@ namespace Pal3.BattleEditor
             float fontScale = font.fontSize > 0 ? style.fontSize / (float)font.fontSize :
                 style.lineHeight / Math.Max(1, font.lineHeight);
             float ascent = font.ascent * fontScale;
-            if (minimumY != int.MaxValue && ascent > 0)
-                rect.y = inkBottom + minimumY - ascent;
-            return rect;
+            return minimumY != int.MaxValue && ascent > 0 ? minimumY - ascent : float.NaN;
         }
 
         private static Vector2 VitalOutlineOffset()
@@ -136,14 +185,14 @@ namespace Pal3.BattleEditor
         }
 
         internal static GUIStyle LabelStyle(int size, Color color, bool tight = false, bool wrap = false,
-            TextAnchor? alignment = null)
+            TextAnchor? alignment = null, bool vital = false)
         {
             bool proSkin = true;
 #if UNITY_EDITOR
             if (!Application.isPlaying)
                 proSkin = UnityEditor.EditorGUIUtility.isProSkin;
 #endif
-            var key = (Application.isPlaying, proSkin, size, color, tight, wrap, alignment);
+            var key = (Application.isPlaying, proSkin, size, color, (tight, wrap, vital), alignment);
             if (Labels.TryGetValue(key, out GUIStyle cached))
                 return cached;
             var style = new GUIStyle(BattleGui.Label)
@@ -153,6 +202,11 @@ namespace Pal3.BattleEditor
                 richText = false,
                 wordWrap = wrap
             };
+            if (vital)
+            {
+                style.clipping = TextClipping.Overflow;
+                style.fontStyle = FontStyle.Bold;
+            }
             if (tight)
             {
                 style.padding = new RectOffset();

@@ -34,6 +34,8 @@ namespace Pal3.Game.Scene
         private const float ACTOR_MOVEMENT_MAX_Y_DIFFERENTIAL_CROSS_LAYER_DEFAULT = 2f;
         private const float ACTOR_MOVEMENT_MAX_Y_DIFFERENTIAL_CROSS_PLATFORM_DEFAULT = 2f;
 
+        internal float MaxWalkingStep => ActorMovementMaxYDifferential;
+
         protected float ActorMovementMaxYDifferential;
         protected float ActorMovementMaxYDifferentialCrossLayer;
         protected float ActorMovementMaxYDifferentialCrossPlatform;
@@ -169,7 +171,17 @@ namespace Pal3.Game.Scene
                 FileConstants.GetNavFileVirtualPath(ScnFile.SceneInfo.CityName, ScnFile.SceneInfo.Model));
             Tilemap = new Tilemap(NavFile);
 #if PAL3
-            Tilemap.HasPenglaiUndergroundWall = ScnFile.SceneInfo.Is("m06", "3");
+            if (ScnFile.SceneInfo.Is("m06", "3"))
+            {
+                Tilemap.NorthWallMargin = new UnityEngine.RectInt(41, 211, 106, 1);
+                Tilemap.SouthWallMargin = new UnityEngine.RectInt(41, 230, 120, 1);
+            }
+            else if (ScnFile.SceneInfo.Is("q04", "n01"))
+            {
+                // The first walkable row overlaps the back wall of Yujian Hall.
+                Tilemap.NorthWallMargin = new UnityEngine.RectInt(25, 1, 18, 1);
+            }
+            Tilemap.HasWesternIceSlide = ScnFile.SceneInfo.Is("m22", "4");
 #endif
         }
 
@@ -302,9 +314,12 @@ namespace Pal3.Game.Scene
         protected static void RestoreMechanismState(SceneObject sceneObject, ScnObjectInfo authored,
             SceneObjectStateOverride state)
         {
+            sceneObject.RewardCollected = state?.RewardCollected == true;
 #if PAL3
             if (sceneObject is StaticOrAnimatedObject { UsesNativeType17: false } animated)
                 animated.StoryAnimationStarted = state?.StoryAnimationStarted == true;
+            if (sceneObject is RareChestObject chest)
+                chest.RestorePal3Chest(state);
             if (sceneObject is ElevatorDoorObject door && state?.GameBoxPosition != null)
                 door.RestoreLegacyDoorHeight(authored);
             if (sceneObject is GravitySwitchObject plate && state?.GameBoxPosition != null)
@@ -334,6 +349,10 @@ namespace Pal3.Game.Scene
             if (sceneObject is RoadElevatorOrBlockerObject road && state != null)
                 road.RestoreNativeRoadState(state);
 #endif
+            if (sceneObject is PedalSwitchObject pedal && state is { TimesCount: 0, GameBoxPosition: null })
+                pedal.RestoreLegacyDepression(authored);
+            if (sceneObject is MovableCarrierObject carrier)
+                carrier.NativeCarrierAtEnd = state?.NativeCarrierAtEnd;
             if (sceneObject is LiftingPlatformObject platform && state?.LiftingPlatformNonBlocking is { } nonBlocking)
                 platform.RuntimeNonBlocking = nonBlocking;
         }

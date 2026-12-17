@@ -29,6 +29,8 @@ namespace Pal3.Game.GameSystems.Trading
         internal const string NativeTradeSuccessSfxName = "wa001";
 #endif
 
+        private static readonly string[] WeaponShopCategories = { "装备", "暗器" };
+
         private static readonly string[] SellCategories =
         {
             "全部", "恢复", "仙宝", "投掷", "装备", "其他",
@@ -78,6 +80,7 @@ namespace Pal3.Game.GameSystems.Trading
             }
 
             _lastDealerScript = command.DealerScriptName;
+            bool splitStock = shop.HasWeaponShopTabs;
             MainMenu menu = _menu();
 #if PAL3
             var order = new Dictionary<int, int>();
@@ -124,11 +127,13 @@ namespace Pal3.Game.GameSystems.Trading
                 int money = _inventory.GetTotalMoney();
                 IEnumerable<int> sourceIds = purchase
                     ? shop.Stock
-                    : _inventory.GetAllItems().Select(item => item.Key);
+                    : _inventory.GetItemsInBagOrder().Select(item => item.Key);
 
                 var offers = new List<MainMenu.NativeTradeOffer>();
                 foreach (int id in sourceIds)
                 {
+                    if (purchase && splitStock && shop.SellsEquipment(id) != (category == 0))
+                        continue;
                     int? price = GetUnitPrice(id, purchase);
                     if (!price.HasValue || !_inventory.TryGetItemInfo(id, out var item))
                         continue;
@@ -163,6 +168,8 @@ namespace Pal3.Game.GameSystems.Trading
                 int activeIndex = ResolveActiveOfferIndex(offers, selectedId, fallbackIndex);
                 MainMenu.NativeTradeOffer active = activeIndex >= 0 ? offers[activeIndex] : null;
                 int activeId = active?.ItemId ?? 0;
+                if (selectedId == 0 && active is { CartQuantity: > 0 })
+                    quantity = active.CartQuantity;
                 int activeQty = active != null
                     ? Math.Clamp(quantity, 1, Math.Max(1, active.MaxQuantity))
                     : 1;
@@ -175,12 +182,12 @@ namespace Pal3.Game.GameSystems.Trading
                     Purchase = purchase,
                     Money = money,
                     CategoryIndex = category,
-                    Categories = purchase ? null : SellCategories,
+                    Categories = !purchase ? SellCategories : splitStock ? WeaponShopCategories : null,
                     Offers = offers,
                     SelectedItemId = activeId,
                     Quantity = activeQty,
 #if PAL3
-                    AllowsBargaining = shop.AllowsBargaining,
+                    AllowsBargaining = shop.AllowsBargaining && (!splitStock || category == 0),
                     CartItemCount = order.Values.Sum(),
                     CartSubtotal = order.Count != 0 ? Subtotal() : 0,
                     UpdateCart = (id, qty) =>
@@ -474,6 +481,11 @@ namespace Pal3.Game.GameSystems.Trading
 #if PAL3
             // The original sale list protects unique cultivation supplies, treasures and throwing items.
             if (!purchase && id is >= 6408 and <= 6413 or 6427 or >= 6119 and <= 6125)
+                return null;
+#elif PAL3A
+            // PAL3A filters these equipment IDs even when priced, both on opening and refreshing the sale list.
+            // Original SaleUI at 0x474e33 and 0x475525 leaves 8148 available.
+            if (!purchase && id is 8146 or 8147 or (>= 8149 and <= 8152) or 8159 or 82116)
                 return null;
 #endif
 

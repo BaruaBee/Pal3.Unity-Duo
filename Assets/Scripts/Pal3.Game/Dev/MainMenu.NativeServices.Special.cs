@@ -31,6 +31,7 @@ namespace Pal3.Game.Dev
             internal bool AlreadyCrafted;
             internal bool CanLearn;
             internal bool CanCraft;
+            internal bool ProductFull;
             internal int SuccessChance;
             internal int RequiredFavor;
             internal int CurrentFavor;
@@ -347,7 +348,7 @@ namespace Pal3.Game.Dev
                 }
                 else
                 {
-                    string craftLabel = selected.IsMedicine
+                    string craftLabel = selected.ProductFull ? "持有已满" : selected.IsMedicine
                         ? "开始制药"
                         : model.IsSmeltingEntry
                             ? "开始冶炼"
@@ -434,7 +435,7 @@ namespace Pal3.Game.Dev
                 if (!string.IsNullOrEmpty(entry.ActorName))
                     _nativeView.Text("Recipe maker", entry.ActorName, new Rect(makerX, 4, 64, 24), 14, NativeInk, btn.transform)
                         .alignment = TextAlignmentOptions.Midline;
-                string status = entry.NeedsLearning ? "未学" :
+                string status = entry.ProductFull ? "已满" : entry.NeedsLearning ? "未学" :
                     entry.AlreadyCrafted ? "已制" : entry.CanCraft ? "可制作" :
                     string.IsNullOrEmpty(entry.ActorName) ? "缺材料" : "不可";
                 var stText = _nativeView.Text("Status", status,
@@ -622,9 +623,8 @@ namespace Pal3.Game.Dev
             _nativeView.Text("Sword skill name", model.SkillName,
                 new Rect(336, 16, 130, 28), 18, skillColors[clampedElem]).alignment = TextAlignmentOptions.Right;
 
-            Rect swordModelRect = new(310, 62, 172, 418);
-            if (!NativeModel(@"basedata.cpk\ui\GameMainUI\Sword\Data\Sword.pol", swordModelRect,
-                rotate: true, freezeAtEnd: false))
+            Rect swordModelRect = new(306, 52, 172, 418);
+            if (!NativeModel(@"basedata.cpk\ui\GameMainUI\Sword\Data\Sword.pol", swordModelRect, sword: true))
             {
                 NativeItemIcon(6603, new Rect(338, 210, 116, 116));
             }
@@ -1042,7 +1042,8 @@ namespace Pal3.Game.Dev
 
 #if PAL3A
         internal void NativeRenderTasksView(Task[] tasks, int selectedIndex, Action<int> selectTask,
-            Action openCrafting, Action openCatalogue, Action back)
+            Action openCrafting, Action openCatalogue, Action back, Func<string, bool> isCompleted = null,
+            byte[] picture = null, bool currentScene = false)
         {
             _nativeServicePage = NativeMenuPage.Tasks;
             bool showToolbar = ShouldShowServiceToolbar(back);
@@ -1051,6 +1052,8 @@ namespace Pal3.Game.Dev
             // Original PAL3A RWTS layout from UIPos.pos (skip solid-cyan placeholder rwdt.tga).
             _nativeView.Picture(@"ui\gamemainui\rwts\tsk.tga", new Rect(11, 2, 407, 540));
             _nativeView.Picture(@"ui\gamemainui\rwts\xsk.tga", new Rect(104, 52, 223, 172));
+            DrawNativeSolidBox(_nativeView, "Task list backing", new Rect(445, 48, 314, 439),
+                new Color32(15, 39, 42, 184));
             _nativeView.Picture(@"ui\gamemainui\rwts\tp1.tga", new Rect(602, 3, 184, 64));
             _nativeView.Picture(@"ui\gamemainui\rwts\tp2.tga", new Rect(602, 483, 184, 64));
             _nativeView.Picture(@"ui\gamemainui\rwts\bk.tga", new Rect(759, 0, 41, 549));
@@ -1060,10 +1063,20 @@ namespace Pal3.Game.Dev
             if (sel >= 0)
             {
                 Task current = tasks[sel];
-                // Upper black frame (native task image slot; screenshot feature deferred): keep kind summary only without duplicating title.
                 string kindBadge = current.IsMainTask ? "【主线任务】" : "【支线任务】";
+                if (isCompleted?.Invoke(current.Id) == true)
+                    kindBadge += " 已完成";
+                RawImage image = _nativeView.Screenshot(picture, new Rect(110, 58, 211, 160), _nativeView.Content);
+                if (image != null)
+                {
+                    image.name = "Task image";
+                    DrawNativeSolidBox(_nativeView, "Task caption", new Rect(110, 194, 211, 24), new Color32(8, 22, 26, 195));
+                    if (currentScene)
+                        kindBadge += " · 当前场景";
+                }
                 TextMeshProUGUI badgeText = _nativeView.Text("Task badge", kindBadge,
-                    new Rect(122f, 122f, 188f, 32f), 17, NativeAccentCyan);
+                    image != null ? new Rect(110, 194, 211, 24) : new Rect(122f, 122f, 188f, 32f),
+                    image != null ? 13 : 17, NativeAccentCyan);
                 badgeText.alignment = TextAlignmentOptions.Center;
                 badgeText.raycastTarget = false;
 
@@ -1118,7 +1131,8 @@ namespace Pal3.Game.Dev
                     new Rect(0f, 2f + i * rowStep, rowWidth, rowHeight),
                     NativeClick(() => selectTask(idx), NativeSfxSelect), prefix, parent: listScroll.content);
                 SuppressButtonDefaultText(btn);
-                TextMeshProUGUI rowLabel = _nativeView.Text("Label", tasks[i].Title,
+                string label = isCompleted?.Invoke(tasks[i].Id) == true ? "已完成 · " + tasks[i].Title : tasks[i].Title;
+                TextMeshProUGUI rowLabel = _nativeView.Text("Label", label,
                     new Rect(rowLabelLeft, 2f, rowWidth - rowLabelLeft - rowLabelRight, rowHeight - 4f),
                     15, NativeInk, btn.transform);
                 rowLabel.alignment = TextAlignmentOptions.MidlineLeft;

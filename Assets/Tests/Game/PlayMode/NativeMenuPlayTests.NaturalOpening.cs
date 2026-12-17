@@ -36,7 +36,6 @@ namespace Pal3.Game.Tests
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
     using UnityEngine.UI;
-    using UnityEngine.Video;
 
     public sealed partial class NativeMenuPlayTests
     {
@@ -142,6 +141,10 @@ namespace Pal3.Game.Tests
             var savedScene = Get<SceneManager>().CurrentSceneAddress;
             int savedStory = story.Get(ScriptConstants.MainStoryVariableId);
             int savedMoney = Get<InventoryManager>().GetTotalMoney();
+            var team = Get<GameSystems.Team.TeamManager>();
+            var absent = team.CaptureInactiveFormation();
+            Assert.That(absent, Is.Not.Null);
+            Assert.That(absent.Count + team.GetActorsInTeam().Count(), Is.EqualTo(5));
             Assert.That(saves.SaveGameStateToSlot(slot), Is.True);
             NaturalOpeningAssertScreenshot(saves.GetSlotCardData(slot).Screenshot);
             int movieCount = events.Movies.Count;
@@ -158,6 +161,7 @@ namespace Pal3.Game.Tests
             Assert.That(Get<SceneManager>().CurrentSceneAddress, Is.EqualTo(savedScene));
             Assert.That(story.Get(ScriptConstants.MainStoryVariableId), Is.EqualTo(savedStory));
             Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(savedMoney));
+            Assert.That(team.CaptureInactiveFormation(), Is.EquivalentTo(absent));
             Assert.That(events.Movies.Count, Is.EqualTo(movieCount), "Loading the first save must not replay the opening.");
             NaturalOpeningAssertVideoClosed();
             yield return NaturalOpeningMoveWithKeyboard();
@@ -178,14 +182,20 @@ namespace Pal3.Game.Tests
             InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
             InputSystem.settings.editorInputBehaviorInPlayMode = InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
             if (Keyboard.current == null || Keyboard.current.native)
-                InputSystem.AddDevice<Keyboard>();
+                CreateTestDevice<Keyboard>();
             PlayerPrefs.SetString("GameDataFolderPath", Environment.GetEnvironmentVariable(GameSaveSnapshot.CurrentGame + "_TEST_DATA_ROOT"));
-            UnityEngine.SceneManagement.SceneManager.LoadScene("Game");
+            // A previous PlayMode case may already own the persistent game services.
+            // Re-enter the title through the game so live actors are released before a new story.
+            var existing = UnityEngine.Object.FindAnyObjectByType<ServiceLocator>()?.GetAllRegisteredServices()
+                .OfType<MainMenu>().FirstOrDefault();
+            if (existing == null)
+                yield return LoadGameThroughNotices();
+            else
+                Pal3.Instance.Execute(new GameSwitchToMainMenuCommand());
             yield return null;
             yield return Wait(() => UnityEngine.Object.FindAnyObjectByType<ServiceLocator>()?.GetAllRegisteredServices()
                 .OfType<MainMenu>().FirstOrDefault()?.IsOpen == true, "natural boot to title");
-            foreach (VideoPlayer video in UnityEngine.Resources.FindObjectsOfTypeAll<VideoPlayer>())
-                video.audioOutputMode = VideoAudioOutputMode.None;
+            MuteQaVideoPlayback();
             typeof(EventSystem).GetMethod("OnApplicationFocus", Members)?.Invoke(EventSystem.current, new object[] { true });
             Get<GameSettings>().MusicVolume = 0f;
             Get<GameSettings>().SfxVolume = 0f;
@@ -199,7 +209,7 @@ namespace Pal3.Game.Tests
         private static Keyboard NaturalOpeningKeyboard()
         {
             return InputSystem.devices.OfType<Keyboard>().FirstOrDefault(device => !device.native && device.added && device.enabled)
-                ?? InputSystem.AddDevice<Keyboard>();
+                ?? CreateTestDevice<Keyboard>();
         }
 
         private static IEnumerator NaturalOpeningInputUpdate()
@@ -331,7 +341,7 @@ namespace Pal3.Game.Tests
         {
             var video = Get<global::Pal3.Game.Video.VideoManager>();
             Assert.That(((Canvas)Field(video, "_videoPlayerUI")).enabled, Is.False, "A skipped opening must not cover the playable world.");
-            Assert.That(((VideoPlayer)Field(video, "_videoPlayer")).isPlaying, Is.False);
+            Assert.That(Field(video, "_playback"), Is.Null);
         }
 
         private static void NaturalOpeningTrace(string stage, NaturalOpeningEvents events)

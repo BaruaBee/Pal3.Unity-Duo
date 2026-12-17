@@ -73,6 +73,7 @@ namespace Pal3.Game.Scene
 
         private IGameEntity _parent;
         private IGameEntity _mesh;
+        private PolyModelRenderer _sceneModel;
         private IGameEntity _navigationBee;
         private bool _navigationBeePaused;
         private ParticleNode _waterMagic;
@@ -325,8 +326,17 @@ namespace Pal3.Game.Scene
 
         internal IEnumerable<SceneObject> GetSceneObjects() => SceneObjectAllocations;
 
-        internal bool ContainsNativeAllocation(SceneObject sceneObject) =>
-            sceneObject != null && SceneObjectAllocations.Exists(item => ReferenceEquals(item, sceneObject));
+        internal bool ContainsNativeAllocation(SceneObject sceneObject)
+        {
+            if (sceneObject == null)
+                return false;
+            foreach (SceneObject item in SceneObjectAllocations)
+            {
+                if (ReferenceEquals(item, sceneObject))
+                    return true;
+            }
+            return false;
+        }
 
         public SceneObject GetSceneObject(int id)
         {
@@ -373,6 +383,17 @@ namespace Pal3.Game.Scene
             GetSceneInfo().Is("q12", "q12") && GetActor(actorId) is { IsActive: true } &&
             ServiceLocator.Instance.Get<Script.IUserVariableStore<ushort, int>>().Get(ScriptConstants.MainStoryVariableId) == 110600;
 
+        // Q16 entry script 1501 places each companion independently. Their
+        // event scripts distinguish these poses from a normal party arrival.
+        internal bool IsAnxiEventCompanion(int actorId)
+        {
+            if (!GetSceneInfo().Is("q16", "q16") || GetActor(actorId) is not { IsActive: true } actor)
+                return false;
+
+            return ((PlayerActorId)actorId, actor.GetScriptId()) is
+                (PlayerActorId.XueJian, 1267) or (PlayerActorId.LongKui, 1001) or (PlayerActorId.ZiXuan, 1265);
+        }
+
         // Q06 entry script 1501 places Long Kui at the well and assigns
         // dialogue 1253 only while the side quest needs her in the scene.
         internal bool IsLongKuiAtDeyangWell(int actorId) =>
@@ -400,19 +421,26 @@ namespace Pal3.Game.Scene
             return _actorEntities;
         }
 
-        public bool IsPositionInsideJumpableArea(int layerIndex, Vector2Int tilePosition)
+        public bool IsPositionInsideJumpableArea(int layerIndex, Vector2Int tilePosition, Vector2Int? origin = null)
         {
             foreach (SceneObject sceneObject in _activatedSceneObjectAllocations)
             {
                 if (sceneObject.ObjectInfo.Type == SceneObjectType.JumpableArea &&
                     layerIndex == sceneObject.ObjectInfo.LayerIndex &&
-                    sceneObject.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(tilePosition.x, tilePosition.y))
+                    sceneObject.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(tilePosition.x, tilePosition.y) &&
+                    (!origin.HasValue || sceneObject.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(origin.Value.x, origin.Value.y)))
                 {
                     return true;
                 }
             }
 
             return false;
+        }
+
+        internal void PrepareRoomTransition(ScnSceneInfo next)
+        {
+            _resourceProvider.RoomCache.BeginUnload(ScnFile.SceneInfo, next, ScenePolyMesh.PolFile,
+                _sceneModel, _usesToonRendering && HasOpaqueToonWater(ScnFile.SceneInfo));
         }
 
         private void RenderMesh()
@@ -422,13 +450,17 @@ namespace Pal3.Game.Scene
                 _parent, worldPositionStays: false);
             _mesh.IsStatic = true; // Scene mesh is static
 
-            PolyModelRenderer polyMeshRenderer = _mesh.AddComponent<PolyModelRenderer>();
-            polyMeshRenderer.Render(ScenePolyMesh.PolFile,
-                ScenePolyMesh.TextureProvider,
-                _materialManager,
-                isStaticObject: true,
-                forceOpaqueWater: _usesToonRendering && HasOpaqueToonWater(ScnFile.SceneInfo));
-            polyMeshRenderer.BatchSceneShadows();
+            bool opaqueWater = _usesToonRendering && HasOpaqueToonWater(ScnFile.SceneInfo);
+            _sceneModel = _resourceProvider.RoomCache.TakeModel(ScnFile.SceneInfo, ScenePolyMesh.PolFile, opaqueWater, _mesh);
+            if (_sceneModel == null)
+            {
+                IGameEntity pol = GameEntityFactory.Create("POL", _mesh, worldPositionStays: false);
+                pol.IsStatic = true;
+                _sceneModel = pol.AddComponent<PolyModelRenderer>();
+                _sceneModel.Render(ScenePolyMesh.PolFile, ScenePolyMesh.TextureProvider, _materialManager,
+                    isStaticObject: true, forceOpaqueWater: opaqueWater);
+                _sceneModel.BatchSceneShadows();
+            }
 
             if (SceneCvdMesh != null)
             {
@@ -651,6 +683,10 @@ namespace Pal3.Game.Scene
             foreach (SceneObject sceneObject in SceneObjectAllocations)
             {
 #if PAL3A
+                if (sceneObject is TrapObject { HasPersistentTrigger: true } trap &&
+                    ReferenceEquals(GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject))
+                    trap.AttachRoomTrigger(this);
+
                 if (TryGetTitleStatueActivation(sceneObject.ObjectInfo.Id, out bool statueActive))
                 {
                     if (statueActive)
@@ -931,6 +967,9 @@ namespace Pal3.Game.Scene
             {
                 exit.IncludeIndoorThreshold(Tilemap);
             }
+#elif PAL3A
+            // Objects can appear or rebuild their model after command 139.
+            ScenePlaneFog.ApplyToModel(sceneObjectGameEntity);
 #endif
 
             // A visibility toggle does not reapply a subclass's initial state
@@ -958,8 +997,7 @@ namespace Pal3.Game.Scene
             }
 
 #if PAL3
-            if (sceneObject is SpecialSwitchObject special)
-                Tilemap?.SetMonsterBarrier(special, true);
+            Tilemap?.SetMonsterBarrier(sceneObject, true);
             Tilemap?.SetPlayerBarrier(sceneObject, true);
 #endif
             _activatedSceneObjectAllocations.Add(sceneObject);
@@ -999,8 +1037,7 @@ namespace Pal3.Game.Scene
             }
 
 #if PAL3
-            if (sceneObject is SpecialSwitchObject special)
-                Tilemap?.SetMonsterBarrier(special, false);
+            Tilemap?.SetMonsterBarrier(sceneObject, false);
             Tilemap?.SetPlayerBarrier(sceneObject, false);
 #endif
             sceneObject.Deactivate();
@@ -1082,10 +1119,37 @@ namespace Pal3.Game.Scene
 
         public void Execute(SceneEnablePlaneFogCommand command)
         {
+#if PAL3A
+            _fog = new SavedSceneFog
+            {
+                Mode = 2,
+                Red = SavedSceneFog.Channel(command.Red),
+                Green = SavedSceneFog.Channel(command.Green),
+                Blue = SavedSceneFog.Channel(command.Blue),
+                Alpha = 255f,
+                Height = command.Height,
+            };
+            command = new SceneEnablePlaneFogCommand(command.Height, (int)_fog.Red, (int)_fog.Green, (int)_fog.Blue);
+#endif
+            ApplyPlaneFog(command);
+        }
+
+        private void ApplyPlaneFog(SceneEnablePlaneFogCommand command, GameBoxVector3? normal = null, float end = 0f)
+        {
             RenderSettings.fog = false;
-            ScenePlaneFog.Set(command);
+#if PAL3A
+            Shader.SetGlobalFloat(FogReductionId, 0f);
+#endif
+            ScenePlaneFog.Set(command, normal, end);
             foreach (var actor in GetAllActorGameEntities().Values)
-                ScenePlaneFog.ApplyActor(actor);
+                ScenePlaneFog.ApplyToModel(actor);
+#if PAL3A
+            // PAL3 clears fog after the character pass. PAL3A sets it again
+            // before rendering the room and its objects (0x407ABC..0x407B94).
+            ScenePlaneFog.ApplyToModel(_mesh);
+            foreach (var item in _activatedSceneObjectAllocations)
+                ScenePlaneFog.ApplyToModel(item.GetGameEntity());
+#endif
         }
 
         public void Execute(SceneRefreshAntiqueDisplayCommand command)
@@ -1104,6 +1168,13 @@ namespace Pal3.Game.Scene
             }
             if (GetSceneObject(32) != null)
                 Execute(new SceneActivateObjectCommand(32, all ? 1 : 0));
+        }
+
+        private void SaveAutoTriggerUses(ScnObjectInfo info)
+        {
+            if (info.Type == SceneObjectType.AutoTrigger && info.Times != SceneObject.INFINITE_TIMES_COUNT)
+                _sceneStateManager.Execute(new SceneSaveGlobalObjectTimesCountCommand(
+                    ScnFile.SceneInfo.CityName, ScnFile.SceneInfo.SceneName, info.Id, info.Times));
         }
 
         public void Execute(SceneActivateObjectCommand command)
@@ -1128,12 +1199,21 @@ namespace Pal3.Game.Scene
                 DeactivateSceneObject(objectId);
             }
 
-            // Save the activation state since it is activated/de-activated by the script
-            _sceneStateManager.Execute(new SceneSaveGlobalObjectActivationStateCommand(
-                ScnFile.SceneInfo.CityName,
-                ScnFile.SceneInfo.SceneName,
-                objectId,
-                sceneObject.ObjectInfo.InitActive != 0));
+#if PAL3A
+            // PAL3A IfNeedSave (0x42FFF9) ignores ScriptActivated. Keep 85 live
+            // without leaking it into World on a save or ordinary room change.
+            // Type 17 already handles its own native and legacy checkpoints.
+            if (sceneObject is not StaticOrAnimatedObject &&
+                !NativeArchiveQueryEligibility.IsEligible(sceneObject.ObjectInfo))
+            {
+                _sceneStateManager.ForgetScriptActivation(ScnFile.SceneInfo, objectId);
+                return;
+            }
+#elif PAL3
+            // An earlier use can become persistent when 85 marks the trigger.
+            SaveAutoTriggerUses(sceneObject.ObjectInfo);
+#endif
+            _sceneStateManager.SaveScriptActivation(ScnFile.SceneInfo, sceneObject.ObjectInfo);
 #if PAL3A
             if (sceneObject is WaterSurfaceObject water)
                 water.PersistNativeWaterState();
@@ -1416,22 +1496,25 @@ namespace Pal3.Game.Scene
                 player?.AddControlLocker(_nativeDoorControlOwner);
         }
 
-        internal void SetNativeDoorActivation(DoorObject door, bool active)
+        internal void SetNativeDoorActivation(DoorObject door, bool active) =>
+            SetNativeMechanismActivation(door, active);
+#endif
+
+        internal void SetNativeMechanismActivation(SceneObject item, bool active)
         {
-            if (!ContainsNativeAllocation(door))
+            if (!ContainsNativeAllocation(item))
                 return;
-            var updatedInfo = door.ObjectInfo;
+            var updatedInfo = item.ObjectInfo;
             updatedInfo.InitActive = active ? (byte)1 : (byte)0;
-            door.ObjectInfo = updatedInfo;
+            item.ObjectInfo = updatedInfo;
             if (active)
-                ActivateSceneObjectAllocation(door, restoreRuntimePose: true);
+                ActivateSceneObjectAllocation(item, restoreRuntimePose: true);
             else
-                DeactivateSceneObjectAllocation(door);
+                DeactivateSceneObjectAllocation(item);
             // This is native Info.active, not a script85 ScriptActivated write.
             _sceneStateManager.Execute(new SceneSaveGlobalObjectActivationStateCommand(
-                ScnFile.SceneInfo.CityName, ScnFile.SceneInfo.SceneName, door.ObjectInfo.Id, active));
+                ScnFile.SceneInfo.CityName, ScnFile.SceneInfo.SceneName, item.ObjectInfo.Id, active));
         }
-#endif
 
         public void Execute(SceneMoveObjectCommand command)
         {
@@ -1471,8 +1554,18 @@ namespace Pal3.Game.Scene
                 if (MarksScriptObjectMoved())
                 {
                     var updatedInfo = sceneObject.ObjectInfo;
+#if PAL3A
+                    bool pendingActivation = updatedInfo.ScriptActivated != 0 && !NativeArchiveQueryEligibility.IsEligible(updatedInfo);
+#endif
                     updatedInfo.ScriptMoved = 1;
                     sceneObject.ObjectInfo = updatedInfo;
+                    // Once 90 admits the object, the original saves current Info,
+                    // including earlier uses and any previously transient 85.
+                    SaveAutoTriggerUses(updatedInfo);
+#if PAL3A
+                    if (pendingActivation)
+                        _sceneStateManager.SaveScriptActivation(ScnFile.SceneInfo, updatedInfo);
+#endif
                 }
 #if PAL3A
                 if (sceneObject is LiftingPlatformObject platform && sceneObject.ScriptMovementSpecialState is 0 or 2)
@@ -1488,7 +1581,8 @@ namespace Pal3.Game.Scene
                     _sceneStateManager.SetScriptObjectSpecialState(ScnFile.SceneInfo, command.ObjectId, sceneObject.ScriptMovementSpecialState);
 #endif
                 _sceneStateManager.SetScriptObjectMovement(ScnFile.SceneInfo, command.ObjectId, sceneObject.ObjectInfo.ScriptMoved,
-                    recordEligible: IsScriptMovedObjectArchiveEligible(sceneObject));
+                    recordEligible: IsScriptMovedObjectArchiveEligible(sceneObject),
+                    carrierAtEnd: (sceneObject as MovableCarrierObject)?.RememberStopForScriptMovement());
             }
             else
             {
@@ -1531,22 +1625,15 @@ namespace Pal3.Game.Scene
             if (_sceneStateManager.TryGetSceneObjectStateOverride(ScnFile.SceneInfo.CityName, ScnFile.SceneInfo.SceneName,
                     sceneObject.ObjectInfo.Id, out SceneObjectStateOverride saved) && saved.ScriptMovementRecordEligible == true)
                 return true;
-            if (sceneObject.ObjectInfo.ScriptMoved != 0)
-                return true;
 #if PAL3
-            if (sceneObject.ObjectInfo.ScriptActivated != 0 || saved?.IsActivated.HasValue == true)
-                return true;
-            return (int)sceneObject.ObjectInfo.Type switch
-            {
-                0 => ScnFile.SceneInfo.Is("m22", "4"),
-                1 or 2 or 3 or 13 or 14 or 15 or 18 or 21 or 25 or 27 or 42 or 43 => false,
-                17 => sceneObject.ObjectInfo.Parameters[1] == 1,
-                _ => true,
-            };
+            // Old remake slots could retain the visibility override without the
+            // native script flag. Otherwise follow the same rule as SaveScene.
+            return saved?.IsActivated.HasValue == true ||
+                NativeArchiveQueryEligibility.IsEligible(sceneObject.ObjectInfo, ScnFile.SceneInfo);
 #elif PAL3A
             // Every valid A90 sets ScriptMoved before this query. Do not copy
             // PAL3's ActiveChanged shortcut into the different A IfNeedSave.
-            return false;
+            return sceneObject.ObjectInfo.ScriptMoved != 0;
 #endif
         }
 
@@ -1558,8 +1645,7 @@ namespace Pal3.Game.Scene
 
         internal void TickScriptObjectMovements(float deltaTime, double? nativeType17EngineDelta = null)
         {
-            double engineDelta = nativeType17EngineDelta ?? ServiceLocator.Instance.GetAllRegisteredServices().OfType<CameraManager>()
-                .FirstOrDefault()?.NativeCvdFrameDelta ?? 0d;
+            double engineDelta = nativeType17EngineDelta ?? ServiceLocator.GetExisting<CameraManager>()?.NativeCvdFrameDelta ?? 0d;
             foreach (SceneObject sceneObject in SceneObjectAllocations)
             {
 #if PAL3A
@@ -1594,23 +1680,83 @@ namespace Pal3.Game.Scene
 #if PAL3A
         public void Execute(SceneCloseDoorCommand command) => SetScriptDoorState(command.ObjectId, open: false);
 
+        private SavedSceneFog _fog = new();
+
+        internal SavedSceneFog CaptureFog()
+        {
+            var fog = _fog.Copy();
+            fog.NativeFalloff = _sceneStateManager.NativeFogFalloff;
+            return fog;
+        }
+
+        internal void RestoreFog(SavedSceneFog fog)
+        {
+            if (fog == null)
+                return;
+            _sceneStateManager.NativeFogFalloff = fog.NativeFalloff;
+            switch (fog.Mode)
+            {
+                case 0:
+                    DisableFog();
+                    break;
+                case 1:
+                    ApplyDistanceFog(fog.Copy());
+                    break;
+                case 2:
+                    ApplyPlaneFog(new SceneEnablePlaneFogCommand(fog.Height, Mathf.RoundToInt(fog.Red),
+                        Mathf.RoundToInt(fog.Green), Mathf.RoundToInt(fog.Blue)), fog.PlaneNormal, fog.End);
+                    _fog = fog.Copy();
+                    break;
+            }
+        }
+
+        private void DisableFog()
+        {
+            _fog = new SavedSceneFog();
+            ScenePlaneFog.Clear();
+            RenderSettings.fog = false;
+            Shader.SetGlobalFloat(FogReductionId, 0f);
+        }
+
         public void Execute(SceneEnableFogCommand command)
         {
-            ScenePlaneFog.Clear();
-            float intensity = Mathf.Clamp01(command.Intensity);
-            Shader.SetGlobalFloat(FogReductionId, 1f - intensity);
-            RenderSettings.fog = intensity > 0f;
-            if (!RenderSettings.fog)
-                return;
+            ApplyDistanceFog(new SavedSceneFog
+            {
+                Mode = 1,
+                Red = SavedSceneFog.Channel(command.Red),
+                Green = SavedSceneFog.Channel(command.Green),
+                Blue = SavedSceneFog.Channel(command.Blue),
+                Alpha = SavedSceneFog.Channel(command.Alpha),
+                Start = command.StartDistance,
+                End = command.EndDistance,
+                Intensity = command.Intensity,
+            });
+        }
 
+        private void ApplyDistanceFog(SavedSceneFog fog)
+        {
+            // PAL3A command 162 clamps the stored density and clears the type
+            // at zero (0x440AC3..0x440AF2). M16 passes 1.1. Older remake slots
+            // can still contain the raw argument, so restore follows this path too.
+            if (!(fog.Intensity > 0f))
+            {
+                DisableFog();
+                return;
+            }
+
+            fog.Intensity = Mathf.Min(1f, fog.Intensity);
+            _fog = fog;
+            ScenePlaneFog.Clear();
+            Shader.SetGlobalFloat(FogReductionId, 1f - fog.Intensity);
+            RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogColor = new Color(
-                command.Red / 255f,
-                command.Green / 255f,
-                command.Blue / 255f,
-                command.Alpha / 255f).ToUnityColor();
-            RenderSettings.fogStartDistance = command.StartDistance.ToUnityDistance();
-            RenderSettings.fogEndDistance = command.EndDistance.ToUnityDistance();
+                fog.Red / 255f,
+                fog.Green / 255f,
+                fog.Blue / 255f,
+                fog.Alpha / 255f).ToUnityColor();
+            RenderSettings.fogStartDistance = fog.Start.ToUnityDistance();
+            RenderSettings.fogEndDistance = fog.End.ToUnityDistance();
         }
 
         public void Execute(FengYaSongCommand command)

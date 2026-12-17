@@ -29,6 +29,8 @@ namespace Pal3.BattleEditor
             get; private set;
         }
 
+        internal int LastStartedList { get; private set; } = -1;
+
         public bool HasStartedList
         {
             get; private set;
@@ -39,8 +41,7 @@ namespace Pal3.BattleEditor
         {
             if (data == null)
                 throw new ArgumentNullException(nameof(data));
-            FlexCameraFile file = data.Read("basedata.cpk\\cbdata\\flexcam.dat", new FlexCameraFileReader());
-            Controller = new BattleCameraController(Compile(file), initialPose, tracePosition, fieldOfView);
+            Controller = data.CreateCameraController(initialPose, tracePosition, fieldOfView);
             _output = output;
             Publish();
         }
@@ -51,6 +52,7 @@ namespace Pal3.BattleEditor
                 return false;
             // Native lists retain camera ownership after stopping or finishing.
             HasStartedList = true;
+            LastStartedList = index;
             ListVersion++;
             return true;
         }
@@ -58,6 +60,7 @@ namespace Pal3.BattleEditor
         public void StopList()
         {
             Controller.StopList();
+            LastStartedList = -1;
             ListVersion++;
         }
 

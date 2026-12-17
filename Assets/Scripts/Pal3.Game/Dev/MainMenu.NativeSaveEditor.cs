@@ -12,6 +12,7 @@ namespace Pal3.Game.Dev
     using System.Linq;
     using System.Threading;
     using System.Threading.Tasks;
+    using Settings;
     using SimpleFileBrowser;
     using State;
     using TMPro;
@@ -158,9 +159,49 @@ namespace Pal3.Game.Dev
             }
         }
 
+        private void ShowEditorGlobalSettings()
+        {
+            bool combatEnabled = _gameSettings.IsTurnBasedCombatEnabled;
+            var speeds = GameSettings.GameSpeeds;
+            int speedIndex = speeds.IndexOf(_gameSettings.GameSpeed);
+            void SaveAndReturn()
+            {
+                if (_gameSettings.TrySaveGlobalSettings(combatEnabled, speeds[speedIndex], out Exception error))
+                {
+                    ShowEditorSources();
+                    return;
+                }
+
+                NativeConfirm("保存失败，全局设置保持原值。\n" + error.GetBaseException().Message,
+                    "重试保存", ShowEditorSources, SaveAndReturn, "放弃修改", preferConfirm: false);
+            }
+
+            BeginSettingsFrame(SaveAndReturn, false, "全局设置");
+            SettingsText("Scope hint", "适用于所有存档，返回时保存", new Rect(192, 66, 460, 24), 14, SettingsMuted);
+
+            float y = 136;
+            Rect AddRow(string title, string hint)
+            {
+                SettingsText(title + " label", title, new Rect(52, y, 510, 24));
+                SettingsText(title + " hint", hint, new Rect(52, y + 28, 510, 24), 14, SettingsMuted);
+                var bounds = new Rect(574, y + 4, 174, 42);
+                SettingsFill(title + " separator", new Rect(52, y + 60, 696, 1), SettingsSeparator);
+                y += 76;
+                return bounds;
+            }
+
+            var first = SettingsToggleButton("开启战斗", AddRow("开启战斗", "关闭后秒杀接触到的敌人，战斗自动判胜（除必败战斗以外）"),
+                () => combatEnabled, value => combatEnabled = value);
+            SettingsCycleButton("游戏速度", AddRow("游戏速度", "点击切换游戏整体速度，默认 1 倍"),
+                () => FormattableString.Invariant($"{speeds[speedIndex]:0.#} 倍"),
+                () => speedIndex = (speedIndex + 1) % speeds.Count);
+            NativeComplete(first);
+        }
+
         private void DrawEditorSources(int[] slots)
         {
             BeginEditorSources();
+            SettingsButton("全局设置", new Rect(540, 55, 146, 40), ShowEditorGlobalSettings);
             const int pageSize = 5;
             int pages = Math.Max(1, (slots.Length + pageSize - 1) / pageSize);
             _editSourcePage = Math.Clamp(_editSourcePage, 0, pages - 1);
@@ -298,7 +339,7 @@ namespace Pal3.Game.Dev
             bool Active() => OwnsEditorPage(owner);
             try
             {
-                bool hasSpace = await Task.Run(_saveManager.HasFreeManualSlot);
+                bool hasSpace = await Task.Run(_saveManager.FirstFreeManualSlot) != 0;
                 if (!Active())
                     return;
                 if (!hasSpace)
@@ -344,8 +385,7 @@ namespace Pal3.Game.Dev
             int slot;
             try
             {
-                slot = await Task.Run(() => Enumerable.Range(1, SaveSlotStore.ManualSlotCount)
-                    .FirstOrDefault(id => SaveManager.IsManualSaveSlot(id) && !_saveManager.SaveSlotExists(id)));
+                slot = await Task.Run(_saveManager.FirstFreeManualSlot);
             }
             catch (Exception error)
             {

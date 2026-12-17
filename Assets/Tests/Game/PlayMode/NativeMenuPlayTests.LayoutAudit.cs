@@ -28,6 +28,84 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TaskJournalPictureSurvivesSaveAndLabelsLegacyFallback()
+        {
+            yield return BootAndEnter();
+            var tasks = Get<GameSystems.Task.TaskManager>();
+            tasks.RestoreTasks(Array.Empty<string>(), Array.Empty<string>());
+            tasks.Execute(new TaskOpenCommand("078"));
+            var original = (GameSaveSnapshot)Call(Get<SaveManager>(), "CaptureSnapshot");
+            Assert.That(original.TaskPictures, Is.Not.Null);
+            Assert.That(SaveScreenshot.IsValid(original.TaskPictures["078"]), Is.True);
+            var snapshot = JsonConvert.DeserializeObject<GameSaveSnapshot>(JsonConvert.SerializeObject(original));
+            tasks.RestoreTasks(snapshot.OpenedTasks, snapshot.CompletedTasks, snapshot.SelectedTaskId,
+                snapshot.NativeTaskSeek, snapshot.TaskOrder, snapshot.CompletedTaskSlots, snapshot.TaskPictures);
+            Assert.That(tasks.GetTaskPicture("078"), Is.EqualTo(original.TaskPictures["078"]));
+            Get<MainMenu>().ShowMenu();
+            void OpenJournal() => Call(Get<GameSystems.Special.CraftingManager>(), "ShowTasks", (Action)(() => { }));
+            OpenJournal();
+            yield return null;
+            var view = View();
+            var image = view.Content.GetComponentsInChildren<RawImage>().Single(row => row.name == "Task image");
+            Assert.That(image.texture.width, Is.EqualTo(160));
+            Assert.That(image.texture.height, Is.EqualTo(120));
+            Assert.That(view.Content.Find("Task list backing"), Is.Not.Null);
+            Assert.That(view.Content.Find("Task badge").GetComponent<TMP_Text>().text, Does.Not.Contain("当前场景"));
+            Assert.That(view.Content.Find("Task badge").GetComponent<TMP_Text>().text, Does.Contain("主线任务"));
+            CaptureLayoutScreenshot(view, "Task-journal");
+            Get<MainMenu>().ShowNativeParty();
+            yield return null;
+            OpenJournal();
+            yield return null;
+            Assert.That(View().Content.Find("Task image"), Is.Not.Null);
+            Assert.That(View().Content.Find("Task list backing"), Is.Not.Null);
+            tasks.Execute(new TaskOpenCommand("101"));
+            Assert.That(tasks.GetTaskPicture("078"), Is.Null);
+            tasks.RestoreTasks(snapshot.OpenedTasks, snapshot.CompletedTasks);
+            OpenJournal();
+            yield return null;
+            Assert.That(View().Content.Find("Task badge").GetComponent<TMP_Text>().text, Does.Contain("当前场景"));
+            Assert.That(tasks.GetTaskPictures(), Is.Null);
+            snapshot.TaskPictures["078"] = new byte[] { 1, 2 };
+            tasks.RestoreTasks(snapshot.OpenedTasks, snapshot.CompletedTasks, pictures: snapshot.TaskPictures);
+            Assert.That(tasks.GetTaskPictures(), Is.Null);
+        }
+#endif
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TradeFlagActionsHaveSeparateLargerTouchTargets()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            menu.ShowMenu();
+            try
+            {
+                var actions = new List<string>();
+                menu.NativeRenderTradeHome("唐家堡杂货铺", "客官请随便看看！", 1000, false,
+                    () => actions.Add("购买"), () => actions.Add("出售"), () => actions.Add("交谈"), () => actions.Add("离开"));
+                yield return null;
+                CaptureLayoutScreenshot(View(), "Trade-actions");
+                string[] labels = { "购买", "出售", "交谈", "离开" };
+                foreach (string label in labels)
+                {
+                    // The bottom-right exit icon also carries the label “离开”.
+                    var button = View().Content.GetComponentsInChildren<NativeMenuControl>()
+                        .First(control => control.Label == label).GetComponent<Button>();
+                    Rect rect = ((RectTransform)button.transform).rect;
+                    Assert.That(rect.width, Is.GreaterThanOrEqualTo(140));
+                    Assert.That(rect.height, Is.GreaterThanOrEqualTo(40));
+                    yield return Activate(button, "touch");
+                }
+                Assert.That(actions, Is.EqualTo(labels));
+            }
+            finally
+            {
+                menu.HideMenu();
+            }
+        }
+
         // BootAndEnter reuses the same menu instance across Play Mode tests.
         private sealed class LayoutTabScope : IDisposable
         {
@@ -82,7 +160,7 @@ namespace Pal3.Game.Tests
 #endif
                 var battle = Get<GameSystems.Battle.BattleManager>().Progress;
                 var progress = battle.Capture();
-                progress.DefeatedMonsters.UnionWith(resources.GetCombatActorInfos().Values
+                progress.RecordMonsters(resources.GetCombatActorInfos().Values
                     .Where(actor => actor.Type != 0).Select(actor => (int)actor.Id));
                 battle.Restore(progress, recalculateAttributes: false);
                 menu.ShowMenu();
@@ -666,7 +744,7 @@ namespace Pal3.Game.Tests
             var battle = Get<GameSystems.Battle.BattleManager>().Progress;
             var progress = battle.Capture();
             var monsters = resources.GetCombatActorInfos().Values.Where(actor => actor.Type != 0).ToArray();
-            progress.DefeatedMonsters.UnionWith(monsters.Select(actor => (int)actor.Id));
+            progress.RecordMonsters(monsters.Select(actor => (int)actor.Id));
             battle.Restore(progress, recalculateAttributes: false);
             CombatActorType[] races = { CombatActorType.God, CombatActorType.Fairy, CombatActorType.Ghost,
                 CombatActorType.Monster, CombatActorType.Human, CombatActorType.Demon };

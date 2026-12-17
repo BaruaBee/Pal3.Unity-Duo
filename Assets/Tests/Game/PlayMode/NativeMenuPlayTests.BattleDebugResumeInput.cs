@@ -13,11 +13,13 @@ namespace Pal3.Game.Tests
     using Core.Command.SceCommands;
     using Dev;
     using GameSystems.Battle;
+    using Input;
     using NUnit.Framework;
     using Script;
     using Settings;
     using State;
     using UnityEngine;
+    using UnityEngine.EventSystems;
     using UnityEngine.InputSystem;
     using UnityEngine.InputSystem.LowLevel;
     using UnityEngine.TestTools;
@@ -74,6 +76,117 @@ namespace Pal3.Game.Tests
             Assert.That(states.IsDebugging, Is.True);
         }
 
+#if UNITY_EDITOR
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator RuntimeBattleSpeedKeepsMovieAndAudioOnRealTime()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var states = Get<GameStateManager>();
+            var manager = Get<BattleManager>();
+            bool previousCombat = settings.IsTurnBasedCombatEnabled;
+            bool previousAuto = settings.IsAutomaticCombatEnabled;
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                settings.IsAutomaticCombatEnabled = false;
+                uint enemyId = PrepareRuntimeBattleField(states);
+                Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemyId, 0, 0, 0, 0, 0));
+                MuteRuntimeBattleAudio(manager);
+                var view = (BattlePreview)Field(manager, "_view");
+                var session = manager.Session;
+                using var movie = view.Effects.PlayMovie(@"2DEFFECT\t102.bik");
+                yield return Wait(() => !session.IsPreparingPresentation, "t102 is ready");
+                Assert.That(session.IsModalPresentation, Is.True, string.Join("\n", view.Effects.MovieDiagnostics));
+                double audio = (double)Field(view.Audio, "_time");
+                double elapsed = (double)Field(movie, "Elapsed");
+                long tick = session.Tick;
+                manager.Update(.2f, .1f);
+                Assert.That(session.Tick - tick, Is.EqualTo(5));
+                Assert.That((double)Field(movie, "Elapsed") - elapsed, Is.EqualTo(.1d).Within(.00001d));
+                Assert.That((double)Field(view.Audio, "_time") - audio, Is.EqualTo(.1d).Within(.00001d));
+                Assert.That(view.Effects.SkipModalPresentation(), Is.True);
+                tick = session.Tick;
+                manager.Update(.2f, .1f);
+                Assert.That(session.Tick - tick, Is.EqualTo(10));
+                Assert.That((double)Field(view.Audio, "_time") - audio, Is.EqualTo(.2d).Within(.00001d));
+            }
+            finally
+            {
+                Call(Get<BattleCoordinator>(), "CancelActiveBattle", true, false);
+                manager.ExitBattle();
+                settings.IsTurnBasedCombatEnabled = previousCombat;
+                settings.IsAutomaticCombatEnabled = previousAuto;
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator RuntimeBattleTouchLayoutSurvivesFieldJoystickAndReturnsAfterGamepadRemoval()
+        {
+            yield return BootAndEnter();
+            var states = Get<GameStateManager>();
+            var settings = Get<GameSettings>();
+            var manager = Get<BattleManager>();
+            var input = Get<InputManager>();
+            var previousDevice = input.GetLastActiveInputDevice();
+            bool previousCombat = settings.IsTurnBasedCombatEnabled;
+            bool previousAuto = settings.IsAutomaticCombatEnabled;
+            var screen = CreateTestDevice<Touchscreen>();
+            var pad = CreateTestDevice<Gamepad>();
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = true;
+                settings.IsAutomaticCombatEnabled = false;
+                uint enemyId = PrepareRuntimeBattleField(states);
+                input.RecordActiveDevice(screen);
+                var view = (UI.FieldControlView)Field(Get<UI.TouchControlUIManager>(), "_view");
+                Canvas.ForceUpdateCanvases();
+                var pointer = new PointerEventData(EventSystem.current)
+                {
+                    pointerId = 5,
+                    position = new Vector2(Screen.width * .25f, Screen.height * .5f),
+                };
+                view.Joystick.OnPointerDown(pointer);
+                pointer.position += Vector2.right * 90;
+                view.Joystick.OnDrag(pointer);
+                InputSystem.Update();
+                Assert.That(input.GetLastActiveInputDevice(), Is.SameAs(view.Joystick.control.device));
+
+                Pal3.Instance.Execute(new CombatEnterBossFightCommand(enemyId, 0, 0, 0, 0, 0));
+                MuteRuntimeBattleAudio(manager);
+                var overlay = (BattleGameOverlay)Field(manager, "_overlay");
+                bool onEntry = (bool)Field(overlay, "_touchInput");
+                Call(overlay, "LateUpdate");
+                using var gui = new RuntimePersistentGuiHarness(() => Call(overlay, "OnGUI"));
+                Vector2 size = new(Screen.width, Screen.height);
+                gui.Paint(size);
+                bool afterPaint = (bool)Field(overlay, "_touchInput");
+                input.RecordActiveDevice(pad);
+                gui.Paint(size);
+                Assert.That((bool)Field(overlay, "_touchInput"), Is.False);
+                InputSystem.RemoveDevice(pad);
+                Assert.That(input.GetLastActiveInputDevice(), Is.Null);
+                gui.Paint(size);
+                bool afterRemoval = (bool)Field(overlay, "_touchInput");
+                Assert.That((onEntry, afterPaint, afterRemoval), Is.EqualTo((true, true, true)),
+                    "Touch sizing must apply on entry, on repaint and after losing the active gamepad.");
+            }
+            finally
+            {
+                Call(Get<BattleCoordinator>(), "CancelActiveBattle", true, false);
+                manager.ExitBattle();
+                if (pad.added)
+                    InputSystem.RemoveDevice(pad);
+                InputSystem.RemoveDevice(screen);
+                input.RecordActiveDevice(previousDevice);
+                settings.IsTurnBasedCombatEnabled = previousCombat;
+                settings.IsAutomaticCombatEnabled = previousAuto;
+                states.TryGoToState(GameState.Gameplay);
+            }
+        }
+#endif
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator RuntimeBattleDebugConsoleCloseSuppressesSameFrameInputAndRecoversNextFrame()
         {
@@ -92,6 +205,7 @@ namespace Pal3.Game.Tests
             AudioListener.pause = true;
             AudioListener.volume = 0f;
             using var devices = new MiniGameDebugDevicesScope();
+            Mouse idleMouse = null;
             try
             {
                 uint enemyId = PrepareRuntimeBattleField(states);
@@ -132,6 +246,67 @@ namespace Pal3.Game.Tests
                 gui.Paint(screenSize);
                 if (!Application.isFocused)
                     hud.SetInputFocus(true);
+
+                var inputManager = Get<InputManager>();
+                // When a controller disconnects, UI/Point can replay the other mouse's last position.
+                idleMouse = CreateTestDevice<Mouse>();
+                InputSystem.QueueStateEvent(idleMouse, new MouseState { position = new Vector2(230, 140) });
+                InputSystem.Update();
+                inputManager.RecordActiveDevice(devices.Gamepad);
+                var feedback = (GamepadFeedback)Field(Pal3.Instance, "_gamepadFeedback");
+                var other = CreateTestDevice<Gamepad>();
+                try
+                {
+                    // The UI module still receives Navigate and Point while the battle HUD ignores these movements.
+                    InputSystem.QueueStateEvent(other, new GamepadState { rightStick = Vector2.right });
+                    InputSystem.Update();
+                    Assert.That(inputManager.GetLastActiveInputDevice(), Is.SameAs(devices.Gamepad));
+                    Assert.That(Field(feedback, "_pad"), Is.SameAs(devices.Gamepad));
+
+                    Assert.That(Cursor.visible, Is.False);
+                    InputSystem.QueueStateEvent(other, new GamepadState());
+                    InputSystem.QueueStateEvent(devices.Mouse, new MouseState { position = new Vector2(440, 350), delta = new Vector2(14, 7) });
+                    InputSystem.Update();
+                    Assert.That(inputManager.GetLastActiveInputDevice(), Is.SameAs(devices.Gamepad));
+                    Assert.That(Field(feedback, "_pad"), Is.SameAs(devices.Gamepad));
+                    Assert.That(Cursor.visible, Is.True);
+                    inputManager.RecordActiveDevice(devices.Gamepad);
+                    Assert.That(Cursor.visible, Is.False);
+                }
+                finally
+                {
+                    InputSystem.RemoveDevice(other);
+                }
+
+                // A wheel event has no mouse movement or button press. Only the battle viewport may take it.
+                hud.Presenter.Open(BattlePresentation.BattleHudPage.Items);
+                gui.Paint(screenSize);
+                if (!Application.isFocused)
+                    hud.SetInputFocus(true);
+                typeof(BattleHudView).GetMethod("SetInitialGamepad", Members).Invoke(hud, new object[] { devices.Gamepad });
+                void ScrollAt(Vector2 point)
+                {
+                    InputSystem.QueueDeltaStateEvent(devices.Mouse.scroll, new Vector2(0, 120));
+                    InputSystem.Update();
+                    gui.SendEvent(new Event { type = EventType.ScrollWheel, mousePosition = point, delta = new Vector2(0, 3) }, screenSize);
+                }
+
+                ScrollAt(new Vector2(viewport.xMin - 1, viewport.center.y));
+                Assert.That(inputManager.GetLastActiveInputDevice(), Is.SameAs(devices.Gamepad));
+                Assert.That(Cursor.visible, Is.False);
+                ScrollAt(viewport.center);
+                Assert.That(inputManager.GetLastActiveInputDevice(), Is.SameAs(devices.Mouse));
+                Assert.That(Field(feedback, "_pad"), Is.Null);
+                Assert.That(Cursor.visible, Is.True);
+                Assert.That(hud.Presenter.Page, Is.EqualTo(BattlePresentation.BattleHudPage.Items));
+                inputManager.RecordActiveDevice(devices.Gamepad);
+                Assert.That(Cursor.visible, Is.False);
+                hud.Presenter.Open(BattlePresentation.BattleHudPage.Commands);
+
+                gui.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.F11 }, screenSize);
+                Assert.That(inputManager.GetLastActiveInputDevice(), Is.SameAs(devices.Gamepad));
+                gui.SendEvent(new Event { type = EventType.KeyDown, keyCode = KeyCode.DownArrow }, screenSize);
+                Assert.That(inputManager.GetLastActiveInputDevice(), Is.SameAs(devices.Keyboard));
 #endif
 
                 // 0. Redundant LeaveDebugState/HideLogWindow when not debugging must not bump DebugExitGeneration or block input.
@@ -707,6 +882,8 @@ namespace Pal3.Game.Tests
             }
             finally
             {
+                if (idleMouse != null)
+                    InputSystem.RemoveDevice(idleMouse);
                 InputSystem.QueueStateEvent(devices.Keyboard, new KeyboardState());
                 if (debugConsole != null && IsDebugLogWindowVisible(debugConsole))
                     HideDebugLogWindow(debugConsole);

@@ -36,6 +36,7 @@ namespace Pal3.Game.GameSystems.Inventory
 
         private readonly IDictionary<int, GameItemInfo> _gameItemInfos;
         private readonly IDictionary<int, int> _items = new Dictionary<int, int>();
+        private readonly List<int> _itemOrder = new();
 
         private readonly Action<string> _notify;
         private readonly Func<int> _getFrameCount;
@@ -104,23 +105,61 @@ namespace Pal3.Game.GameSystems.Inventory
 
         public IEnumerable<KeyValuePair<int, int>> GetAllItems() => _items.OrderBy(item => item.Key);
 
+        // Native bags append newly acquired stacks. Removing a stack must not leave a reusable slot.
+        internal IEnumerable<KeyValuePair<int, int>> GetItemsInBagOrder() =>
+            _itemOrder.Select(id => new KeyValuePair<int, int>(id, _items[id]));
+
+        private void SetQuantity(int id, int quantity)
+        {
+            if (quantity == 0)
+            {
+                _items.Remove(id);
+                _itemOrder.Remove(id);
+                return;
+            }
+
+            if (!_items.ContainsKey(id))
+                _itemOrder.Add(id);
+            _items[id] = quantity;
+        }
+
         public bool TryGetItemInfo(int itemId, out GameItemInfo item) => _gameItemInfos.TryGetValue(itemId, out item);
 
         internal void RestoreInventory(int money, Dictionary<int, int> items)
         {
             _money = money;
             _items.Clear();
+            _itemOrder.Clear();
             foreach ((int id, int quantity) in items)
-                _items.Add(id, quantity);
+                SetQuantity(id, quantity);
         }
 
-        internal bool TryAdd(int itemId, int count)
+        // Apply PAL3's stack limit to medicine grants, including a bulk first
+        // pickup. RestoreInventory preserves existing saves above the limit.
+        internal int GetGrantCapacity(int itemId)
         {
+#if PAL3
+            if (_gameItemInfos.TryGetValue(itemId, out var item) && item.Type == Core.Contract.Enums.ItemType.Healing)
+                return GetShopPurchaseCapacity(itemId);
+#endif
+            return int.MaxValue - GetQuantity(itemId);
+        }
+
+        internal bool TryAdd(int itemId, int count) => TryAdd(itemId, count, out _);
+
+        private bool TryAdd(int itemId, int count, out int added)
+        {
+            added = 0;
+            int current = GetQuantity(itemId);
             if (itemId <= 0 || count <= 0 || !_gameItemInfos.ContainsKey(itemId) ||
-                count > int.MaxValue - GetQuantity(itemId))
+                count > int.MaxValue - current)
                 return false;
 
-            _items[itemId] = GetQuantity(itemId) + count;
+            added = Math.Min(count, GetGrantCapacity(itemId));
+            if (added == 0)
+                return false;
+
+            SetQuantity(itemId, current + added);
             return true;
         }
 
@@ -130,10 +169,7 @@ namespace Pal3.Game.GameSystems.Inventory
             if (count <= 0 || count > previous)
                 return false;
 
-            if (count == previous)
-                _items.Remove(itemId);
-            else
-                _items[itemId] = previous - count;
+            SetQuantity(itemId, previous - count);
             return true;
         }
 
@@ -199,7 +235,7 @@ namespace Pal3.Game.GameSystems.Inventory
             {
                 int current = GetQuantity(itemId);
                 if (itemId <= 0 || !_gameItemInfos.ContainsKey(itemId) ||
-                    delta < -current || delta > int.MaxValue - current)
+                    delta < -current || delta > GetGrantCapacity(itemId))
                 {
                     return false;
                 }
@@ -210,11 +246,7 @@ namespace Pal3.Game.GameSystems.Inventory
                 if (delta == 0)
                     continue;
 
-                int quantity = GetQuantity(itemId) + (int)delta;
-                if (quantity == 0)
-                    _items.Remove(itemId);
-                else
-                    _items[itemId] = quantity;
+                SetQuantity(itemId, GetQuantity(itemId) + (int)delta);
             }
 
             _money += (int)moneyDelta;
@@ -248,8 +280,8 @@ namespace Pal3.Game.GameSystems.Inventory
 
         public void Execute(InventoryAddItemCommand command)
         {
-            if (TryAdd(command.ItemId, command.Count))
-                NotifyItemGranted(command.ItemId, command.Count);
+            if (TryAdd(command.ItemId, command.Count, out int added))
+                NotifyItemGranted(command.ItemId, added);
         }
 
         internal void NotifyItemGranted(int itemId, int count) =>
@@ -364,6 +396,7 @@ namespace Pal3.Game.GameSystems.Inventory
         public void Execute(ResetGameStateCommand command)
         {
             _items.Clear();
+            _itemOrder.Clear();
             _money = 0;
             _lastGainSfxFrame = int.MinValue;
             _lastGainSfxOwnedByInventory = false;

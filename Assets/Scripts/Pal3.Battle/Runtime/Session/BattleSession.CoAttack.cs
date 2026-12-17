@@ -70,6 +70,8 @@ namespace Pal3.Battle
         private bool _coAttackAtbPaused;
         private CoAttackStageRun _coAttackFadeOwner;
 
+        public event Action<int> CoAttackPositionsRestored;
+
         public bool HasActiveCoAttack => _coAttackStages.Count != 0;
 
         public bool IsCoAttackAtbPaused => _coAttackAtbPaused;
@@ -180,7 +182,15 @@ namespace Pal3.Battle
 
         private static int NativeActorIndex(Actor actor) => actor.NativeIndex;
 
-        private Actor ActorAtNativeIndex(int index) => _actors.FirstOrDefault(actor => NativeActorIndex(actor) == index);
+        private Actor ActorAtNativeIndex(int index)
+        {
+            foreach (Actor actor in _actors)
+            {
+                if (NativeActorIndex(actor) == index)
+                    return actor;
+            }
+            return null;
+        }
 
         // This runs in System.Proceed before ATB/state/stage. Native non-auto
         // CoAttack stages are deleted by their thread after the stage is Finished.
@@ -314,8 +324,15 @@ namespace Pal3.Battle
                     // Both games ignore RequireToEnd and source data life here.
                     // PAL3A writes Finish before checking the two running groups.
                     return stage.Worked && CoAttackSourceIdle(stage.Source) && (Definitions.Variant == "PAL3A" ||
-                        !CoAttackEffectRunning(stage.FirstHandle) && !CoAttackEffectRunning(stage.SecondHandle));
+                        !IsStageEffectBlocking(stage.FirstHandle) && !IsStageEffectBlocking(stage.SecondHandle));
                 case BattleCoAttackStep.RestorePositions:
+                    // PAL3 has finished both groups' tasks. Retire any particle
+                    // tails behind the fade before moving the actors back.
+                    if (Definitions.Variant == "PAL3")
+                    {
+                        StopEffect(stage.FirstHandle);
+                        StopEffect(stage.SecondHandle);
+                    }
                     RestoreCoAttackPositions(stage);
                     return true;
                 case BattleCoAttackStep.ReleaseSource:
@@ -332,8 +349,6 @@ namespace Pal3.Battle
         private long StartCoAttackEffect(CoAttackStageRun stage, int group, BattleMovementPoint origin) => group < 0 ? 0 :
             StartEffect(new BattleEffectRequest(group, stage.Source.Initial.InstanceId, stage.Targets, origin, unchecked((uint)_scenario.Seed)));
 
-        private bool CoAttackEffectRunning(long handle) => handle != 0 && _effects.IsRunning(handle);
-
         private void SetCoAttackPositions(CoAttackStageRun stage)
         {
             if (_catalog is not IBattleCoAttackTimings positions)
@@ -347,17 +362,15 @@ namespace Pal3.Battle
             if (stage.Combo.NativeRange != 2 || targetIndex == -1)
                 return;
             Actor center = ActorAtNativeIndex(10);
-            if (targetIndex != 10)
+            if (targetIndex != 10 && center != null && !center.Escaped && center.ModelAlive)
             {
-                if (center != null && !center.Escaped && center.ModelAlive)
-                {
-                    SetActorPosition(center, center.Home);
-                    stage.HiddenActors.Add(center.Initial.InstanceId);
-                }
-                Actor target = ActorAtNativeIndex(targetIndex);
-                if (target != null)
-                    SetActorPosition(target, center?.Home ?? stage.Profile.EnemyCenter);
+                SetActorPosition(center, center.Home);
+                stage.HiddenActors.Add(center.Initial.InstanceId);
             }
+            // A prior effect can displace even the occupant of native slot 10.
+            Actor target = ActorAtNativeIndex(targetIndex);
+            if (target != null && (targetIndex != 10 || Definitions.Variant == "PAL3"))
+                SetActorPosition(target, center?.Home ?? stage.Profile.EnemyCenter);
             if (Definitions.Variant == "PAL3A")
                 foreach (Actor actor in _actors.Where(actor => actor.Initial.Side == BattleSide.Ally && !actor.Escaped &&
                     actor.Slot == BattleSlot.Center && actor.Initial.ActorId != stage.Combo.Requirement.Members[0]))
@@ -373,6 +386,7 @@ namespace Pal3.Battle
             }
             // Visibility due to death or escape is handled separately by the preview.
             stage.HiddenActors.Clear();
+            CoAttackPositionsRestored?.Invoke(stage.Combo.Id);
         }
 
         private void ResolveCoAttackValues(CoAttackStageRun stage)

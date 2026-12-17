@@ -135,6 +135,7 @@ namespace Pal3.Game
         private FileSystemCacheManager _fileSystemCacheManager;
         private PlayerInputActions _inputActions;
         private InputManager _inputManager;
+        private GamepadFeedback _gamepadFeedback;
         private GameStateManager _gameStateManager;
         private SceneStateManager _sceneStateManager;
         private UserVariableManager _userVariableManager;
@@ -197,6 +198,7 @@ namespace Pal3.Game
 
             // These are services initialized and registered by the GameResourceInitializer. <see cref="Game"/>
             _gameSettings = Requires.IsNotNull(ServiceLocator.Instance.Get<GameSettings>(), nameof(GameSettings));
+            Time.timeScale = _gameSettings.GameSpeed;
             _gameSettings.OnGameSettingsChanged += OnGameSettingsChanged;
 
             _fileSystem = Requires.IsNotNull(ServiceLocator.Instance.Get<ICpkFileSystem>(), nameof(ICpkFileSystem));
@@ -238,6 +240,7 @@ namespace Pal3.Game
                 new PlayerInputActions()
             );
 
+            _gamepadFeedback = new GamepadFeedback();
             ServiceLocator.Instance.Register(_inputManager =
                 new InputManager(_inputActions)
             );
@@ -298,6 +301,7 @@ namespace Pal3.Game
             ServiceLocator.Instance.Register(_playerProgressManager =
                 new PlayerProgressManager(_gameResourceProvider, _teamManager, _inventoryManager));
             _playerProgressManager.WeaponChanged += RefreshSceneWeapon;
+            _playerActorManager.LeaderSelected += OnLeaderSelected;
 
             ServiceLocator.Instance.Register(_touchControlUIManager =
                 new TouchControlUIManager(_gameResourceProvider, _sceneManager,
@@ -314,7 +318,8 @@ namespace Pal3.Game
                     _inputActions,
                     videoPlayerCanvas,
                     videoPlayer,
-                    _gameSettings.Progress.MarkMovie)
+                    _gameSettings.Progress.MarkMovie,
+                    menuFont)
             );
 
             ServiceLocator.Instance.Register(_audioManager =
@@ -668,7 +673,21 @@ namespace Pal3.Game
 
         private void OnApplicationPause(bool paused)
         {
+            if (paused)
+                _videoManager?.CancelSkipHold();
+            _gameResourceProvider?.CancelUploadObservation();
             _renderingSettingsManager?.SetPaused(paused);
+            _gamepadFeedback?.SetPaused(paused);
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (!focused)
+            {
+                _videoManager?.CancelSkipHold();
+                _gameResourceProvider?.CancelUploadObservation();
+                _gamepadFeedback?.Disable();
+            }
         }
 
         private void Start()
@@ -710,9 +729,18 @@ namespace Pal3.Game
         {
             var deltaTime = Time.deltaTime;
             _gameTimeProvider.Tick(deltaTime);
+            _gameResourceProvider.UpdateSceneUploads();
 
             GameState currentState = _gameStateManager.GetCurrentState();
-            _saveManager.TickPlayTime(deltaTime, ShouldAdvancePlayTime(currentState));
+            if (currentState == GameState.VideoPlaying)
+                _videoManager.UpdateSkip();
+            bool allowFeedback = _gameSettings.GamepadVibration && Application.isFocused &&
+                !_gameTimeProvider.IsPaused && currentState is GameState.Gameplay or GameState.Cutscene or GameState.Combat;
+            _gamepadFeedback.Update(allowFeedback, Time.realtimeSinceStartupAsDouble);
+            // Save slots count active wall time, even when gameplay runs at double speed.
+            // Retain Unity's long-frame cap so background stalls do not inflate the total.
+            float realDeltaTime = Mathf.Min(Time.unscaledDeltaTime, Time.maximumDeltaTime);
+            _saveManager.TickPlayTime(realDeltaTime, ShouldAdvancePlayTime(currentState));
 #if PAL3
             // Native underwater updates before script commands can enable or
             // disable it, preserving the newly enabled frame's retained UV.
@@ -740,8 +768,9 @@ namespace Pal3.Game
 
             if (currentState == GameState.Combat)
             {
-                _battleManager.Update(deltaTime);
+                _battleManager.Update(deltaTime, realDeltaTime);
             }
+            _gamepadFeedback.ProcessBattle(_battleManager.Session);
 
 #if PAL3A
             TickScriptObjectMovements();
@@ -820,6 +849,8 @@ namespace Pal3.Game
 #endif
             if (_gameTimeProvider.IsPaused)
             {
+                if (_fieldHitBody is not null)
+                    ClearFieldDamage();
                 _wasCameraSuspendedByPause = true;
                 _cursorManager?.Update(_playerGamePlayManager, allowHover: false);
                 return;
@@ -843,14 +874,27 @@ namespace Pal3.Game
                 _cameraManager.LateUpdate(deltaTime);
                 _minimapManager.LateUpdate(deltaTime);
             }
+            UpdateFieldDamage(currentState, deltaTime);
             _cursorManager?.Update(_playerGamePlayManager, allowHover: Application.isFocused);
 #if PAL3A
             _skyboxEffects.Update(deltaTime);
+            if (currentState == GameState.Gameplay && _sceneManager.GetCurrentScene() != null)
+                _taskManager.CapturePendingPictures(mainCamera);
 #endif
         }
 
         private void OnGameSettingsChanged(string settingName)
         {
+            if (settingName == nameof(GameSettings.GameSpeed))
+            {
+                Time.timeScale = _gameSettings.GameSpeed;
+            }
+
+            if (settingName == nameof(GameSettings.GamepadVibration) && !_gameSettings.GamepadVibration)
+            {
+                _gamepadFeedback?.Disable();
+            }
+
             // Broadcast the setting change notification.
             Execute(new SettingChangedNotification(settingName));
         }
@@ -877,11 +921,27 @@ namespace Pal3.Game
             // Dispatch and execute the command
             bool success = _commandDispatcher.TryDispatchAndExecute(command);
 
+            if (success && command is CameraShakeEffectCommand shake && shake.Duration > 0 && shake.Amplitude > 0)
+            {
+                _gamepadFeedback?.Shake(shake.Duration);
+            }
+            else if (command is ActiveInputDeviceChangedNotification device)
+            {
+                _gamepadFeedback?.SelectDevice(device.Device);
+            }
+
             // Keep a diagnostic for commands whose executor failed to register.
             if (!success && Attribute.GetCustomAttribute(command.GetType(), typeof(SceCommandAttribute)) != null)
             {
                 EngineLogger.LogWarning($"No command executor found for sce command: {command.GetType().Name}");
             }
+        }
+
+        private void OnLeaderSelected(int previous, int current)
+        {
+            // Loading binds the saved leader after restoring the archive's poison timer.
+            if (_saveManager?.IsRestoring != true)
+                _playerProgressManager.TransferFieldPoison(previous, current);
         }
 
         private void RefreshSceneWeapon(int actorId)
@@ -892,13 +952,17 @@ namespace Pal3.Game
 
         private void OnLowMemory()
         {
+            _renderingSettingsManager?.Upscaling.TrimSpatialContexts();
             _battleManager?.ReleaseScenePreloads();
             _gameResourceProvider?.ReleaseReloadableCaches();
         }
 
         private void OnDisable()
         {
+            ClearFieldDamage();
             Application.lowMemory -= OnLowMemory;
+            _gamepadFeedback?.Dispose();
+            _gamepadFeedback = null;
             _wasCameraSuspendedByPause = false;
 #if PAL3A
             _battleManager?.InvalidateTitleProgress();
@@ -909,10 +973,15 @@ namespace Pal3.Game
             {
                 if (_playerProgressManager != null)
                     _playerProgressManager.WeaponChanged -= RefreshSceneWeapon;
+                if (_playerActorManager != null)
+                    _playerActorManager.LeaderSelected -= OnLeaderSelected;
                 if (_toonCameraLighting != null)
                     _toonCameraLighting.Detach();
                 if (_gameSettings != null)
+                {
                     _gameSettings.OnGameSettingsChanged -= OnGameSettingsChanged;
+                    Time.timeScale = 1f;
+                }
 
                 var console = DebugLogManager.Instance;
                 if (console != null)

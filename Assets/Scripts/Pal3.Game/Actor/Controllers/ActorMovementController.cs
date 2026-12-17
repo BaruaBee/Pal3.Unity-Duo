@@ -123,7 +123,7 @@ namespace Pal3.Game.Actor.Controllers
             _actor = actor;
             _tilemap = tilemap;
             _actionController = actionController;
-            _currentLayerIndex = actor.Info.LayerIndex;
+            SetNavLayer(actor.Info.LayerIndex);
             _movementMaxYDifferential = movementMaxYDifferential;
             _movementMaxYDifferentialCrossLayer = movementMaxYDifferentialCrossLayer;
             _movementMaxYDifferentialCrossPlatform = movementMaxYDifferentialCrossPlatform;
@@ -163,8 +163,27 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
+        // A flying pet can carry layer 1 into a single-layer scene. Keep it out of tile lookups.
+        internal int? ArchivedPetLayer
+        {
+            get; private set;
+        }
+
+        internal void RestorePetLayer(int layerIndex)
+        {
+            if (layerIndex == 1 && _tilemap.GetLayerCount() == 1)
+            {
+                _currentLayerIndex = 0;
+                ArchivedPetLayer = layerIndex;
+                return;
+            }
+
+            SetNavLayer(layerIndex);
+        }
+
         public void SetNavLayer(int layerIndex)
         {
+            ArchivedPetLayer = null;
             _currentLayerIndex = layerIndex;
         }
 
@@ -642,6 +661,20 @@ namespace Pal3.Game.Actor.Controllers
                 (_tilemap.GetLayerCount() > 1 && _tilemap.IsPositionInsidePortalArea(position, (layer + 1) % 2)))
                 return;
 
+#if PAL3A
+            // Old saves after leaving Shushan carrier 19 can be slightly
+            // farther than half a cell into the cliff. Only exit to its
+            // adjacent bank, never across the switch or onto the lower road.
+            if (layer == 0 && _tilemap.GetTilePosition(position, layer) == new Vector2Int(139, 62) &&
+                ServiceLocator.GetExisting<SceneManager>()?.GetCurrentScene() is { } scene &&
+                ReferenceEquals(scene.GetTilemap(), _tilemap) && scene.GetSceneInfo().Is("m10", "2"))
+            {
+                Vector3 bank = _tilemap.GetWorldPosition(new Vector2Int(138, 62), layer);
+                if (MathF.Abs(position.y - bank.y) <= .2f)
+                    Transform.Position = bank;
+                return;
+            }
+#endif
             if (!_tilemap.TryGetWalkableEdge(position, layer, out Vector3 recovered))
                 return;
 #if PAL3A
@@ -777,10 +810,14 @@ namespace Pal3.Game.Actor.Controllers
             // If yes, don't move the actor. This is to prevent the actor from moving through the collider
             // since we are not moving the rigidbody directly but instead moving the transform.
             if (navigationCheck == null && IsDuringCollision() && _actionController.GetRigidBody() is { isKinematic: false } &&
-                IsNewPositionInsideCollisionCollider(currentPosition, newPosition))
+                FindBlockingEntity(currentPosition, newPosition) is { } blocker)
             {
                 if (!preserveFacing)
                     RotateTowards(currentPosition, newPosition, movementMode, maxRadiansDelta);
+                // A legal push takes control on contact. End a blocked tap even
+                // when the player clicked the ground or another box behind this one.
+                if (IsPlayerTapPath && blocker.GetComponent<BoundsTriggerController>() is { StopsTapMovement: true })
+                    return MovementResult.Blocked;
                 return MovementResult.InProgress;
             }
 
@@ -905,7 +942,7 @@ namespace Pal3.Game.Actor.Controllers
             // If yes, don't move the actor. This is to prevent the actor from moving through the collider
             // since we are not moving the rigidbody directly but instead moving the transform.
             if (navigationCheck == null && IsDuringCollision() && _actionController.GetRigidBody() is { isKinematic: false } &&
-                IsNewPositionInsideCollisionCollider(currentPosition, newPosition))
+                FindBlockingEntity(currentPosition, newPosition) != null)
             {
                 if (!preserveFacing)
                     RotateTowards(currentPosition, newPosition, movementMode, maxRadiansDelta);
@@ -1018,39 +1055,78 @@ namespace Pal3.Game.Actor.Controllers
         private static bool IsBlockingCollider(Collider collider) =>
             collider != null && collider.enabled && collider.gameObject.activeInHierarchy;
 
-        private bool IsNewPositionInsideCollisionCollider(Vector3 currentPosition, Vector3 newPosition)
+#if PAL3
+        private bool IsPlayerTapPath => _actor.Info.Type == ActorType.MainActor && !_teamMovement && !HasScriptedMovement &&
+            IsMovementInProgress() && _currentPath.EndOfPathAction == EndOfPathActionType.Idle;
+
+        private static bool IsMovingIntoBox(CapsuleCollider capsule, Collider box, Vector3 step)
         {
-            // Check if actor is running into any of the active collision colliders
+            // During a walk cycle the capsule can extend beyond the origin-based
+            // probe. Short steps can then keep pressing into a box indefinitely.
+            Vector3 center = capsule.transform.TransformPoint(capsule.center);
+
+            // Check the closest height on the upright capsule axis so a box
+            // beneath a standing platform does not block movement across it.
+            float halfSegment = Mathf.Max(0f, capsule.height * .5f - capsule.radius);
+            center.y = Mathf.Clamp(box.bounds.center.y, center.y - halfSegment, center.y + halfSegment);
+
+            // Let physics slide the player when most of the step runs along
+            // the face. Even a nearly parallel tap may point slightly inward.
+            Vector3 normal = (box.ClosestPoint(center) - center).normalized;
+            float inward = Vector3.Dot(step, normal);
+            if (inward <= 0f || inward * inward <= (step - inward * normal).sqrMagnitude)
+                return false;
+
+            Vector3 next = center + step;
+            return (box.ClosestPoint(next) - next).sqrMagnitude < capsule.radius * capsule.radius;
+        }
+#endif
+
+        private IGameEntity FindBlockingEntity(Vector3 currentPosition, Vector3 newPosition)
+        {
+            if (_actionController.GetCollider() is not { } capsuleCollider)
+                return null;
+
+            float centerY = _actionController.GetRendererBounds().center.y;
+            Vector3 from = new(currentPosition.x, centerY, currentPosition.z);
+            Vector3 to = new(newPosition.x, centerY, newPosition.z);
+            Vector3 probe = to + (to - from).normalized * capsuleCollider.radius;
+            IGameEntity blocker = null;
             foreach (ActiveColliderInfo colliderInfo in _activeColliders)
             {
-                if (colliderInfo.ColliderGameEntity.IsNullOrDisposed())
-                {
-                    continue; // In case the collider is destroyed
-                }
+                var entity = colliderInfo.ColliderGameEntity;
+                if (entity.IsNullOrDisposed())
+                    continue;
 
-                float centerYPosition = _actionController.GetRendererBounds().center.y;
-
-                Vector3 fromCenterPosition = new(currentPosition.x, centerYPosition, currentPosition.z);
-                Vector3 toCenterPosition = new(newPosition.x, centerYPosition, newPosition.z);
-                Vector3 movingDirection = (toCenterPosition - fromCenterPosition).normalized;
-
-                if (_actionController.GetCollider() is { } capsuleCollider)
-                {
-                    Collider otherCollider = colliderInfo.ColliderGameEntity.GetComponent<Collider>();
+                Collider otherCollider = entity.GetComponent<Collider>();
 #if PAL3A
-                    if (otherCollider != null && otherCollider.isTrigger &&
-                        colliderInfo.ColliderGameEntity.GetComponent<StandingPlatformController>() is { HasGroundHeightOverride: true })
-                        continue; // A removed legacy Road box is now only a native floor trigger.
+                if (otherCollider != null && otherCollider.isTrigger &&
+                    entity.GetComponent<StandingPlatformController>() is { HasGroundHeightOverride: true })
+                    continue; // A removed legacy Road box is now only a native floor trigger.
 #endif
-                    if (IsBlockingCollider(otherCollider) && UnityEngineUtility.IsPointInsideCollider(otherCollider,
-                            toCenterPosition + movingDirection * capsuleCollider.radius))
+                if (!IsBlockingCollider(otherCollider))
+                    continue;
+
+                bool blocked = UnityEngineUtility.IsPointInsideCollider(otherCollider, probe);
+#if PAL3
+                // A wall and a box can block the same step in either contact order.
+                if (IsPlayerTapPath)
+                {
+                    if (entity.GetComponent<BoundsTriggerController>() is { StopsTapMovement: true })
                     {
-                        return true;
+                        if (blocked || IsMovingIntoBox(capsuleCollider, otherCollider, to - from))
+                            return entity;
                     }
+                    else if (blocked)
+                        blocker ??= entity;
+                    continue;
                 }
+#endif
+                if (blocked)
+                    return entity;
             }
 
-            return false;
+            return blocker;
         }
 
 #if PAL3A
@@ -1062,13 +1138,12 @@ namespace Pal3.Game.Actor.Controllers
         {
             passable = false;
             groundY = float.MinValue;
-            var sceneManager = ServiceLocator.Instance.GetAllRegisteredServices().OfType<SceneManager>().FirstOrDefault();
+            var sceneManager = ServiceLocator.GetExisting<SceneManager>();
             GameScene scene = sceneManager?.GetCurrentScene();
             if (scene == null || !ReferenceEquals(scene.GetTilemap(), _tilemap) ||
                 !_tilemap.TryGetTile(position, layer, out NavTile tile))
                 return false;
-            var minimap = ServiceLocator.Instance.GetAllRegisteredServices()
-                .OfType<GameSystems.Minimap.MinimapManager>().FirstOrDefault();
+            var minimap = ServiceLocator.GetExisting<GameSystems.Minimap.MinimapManager>();
             var map = minimap?.GetNativeObjectOwnershipMap(scene);
             Vector2Int target = _tilemap.GetTilePosition(position, layer);
             if (map == null || !map.TryGetObjectOwnerId(layer, target.x, target.y, out int ownerId) ||
@@ -1223,6 +1298,70 @@ namespace Pal3.Game.Actor.Controllers
                    MathF.Abs(currentPosition.y - targetPosition.y) < 0.01f;
         }
 
+#if PAL3
+        internal Vector3 RestoreMonsterPosition(Vector3 position, bool checkGate)
+        {
+            var info = _actor.Info;
+            if (info.Type != ActorType.CombatNpc || _currentLayerIndex != info.LayerIndex)
+                return position;
+
+            // A monster saved inside a newly solid panel cannot start any
+            // route. Only use its spawn if that is clear on the same floor.
+            if (checkGate && _tilemap.IsMonsterBarrier(_tilemap.GetTilePosition(position, _currentLayerIndex), _currentLayerIndex))
+            {
+                var spawn = new GameBoxVector3(info.GameBoxXPosition, info.GameBoxYPosition, info.GameBoxZPosition).ToUnityPosition();
+                if (_tilemap.IsMonsterTileWalkable(_tilemap.GetTilePosition(spawn, _currentLayerIndex), _currentLayerIndex))
+                    return GroundPatrolPoint(spawn);
+            }
+
+            if (info.InitBehaviour != ActorBehaviourType.PathFollow)
+                return position;
+
+            // M17/5 could keep the walkway height while entering the wall.
+            // A horizontal correction still applies at that same height.
+            var ground = GroundPatrolPoint(position);
+            if (ground.x != position.x || ground.z != position.z)
+                return ground;
+
+            // Only correct height on routes with a waypoint more than a step off the floor.
+            if (MathF.Abs(position.y - ground.y) > _movementMaxYDifferential)
+            {
+                for (int i = 0; i < info.Path.NumberOfWaypoints; i++)
+                {
+                    var point = info.Path.GameBoxWaypoints[i].ToUnityPosition();
+                    if (MathF.Abs(point.y - GroundPatrolPoint(point).y) > _movementMaxYDifferential)
+                        return ground;
+                }
+            }
+            return position;
+        }
+
+        // Monster patrols follow the ground, including after reversing.
+        // M11/2 stores summit heights on the lower track. At an exact XZ
+        // match those would otherwise become vertical scripted moves.
+        internal Vector3 GroundPatrolPoint(Vector3 point)
+        {
+            if (_actor.Info.Type != ActorType.CombatNpc ||
+                !_tilemap.TryGetTile(point, _currentLayerIndex, out var floor))
+                return point;
+
+            if (floor.IsWalkable())
+                point.y = floor.GameBoxYPosition.ToUnityYPosition();
+            else if (_actor.Id == 11 && _currentLayerIndex == 0 &&
+                ServiceLocator.GetExisting<SceneManager>()?.GetCurrentScene() is { } scene &&
+                ReferenceEquals(scene.GetTilemap(), _tilemap) && scene.GetSceneInfo().Is("m17", "5"))
+            {
+                // The end of this route and old saves on the return leg can be
+                // one row inside the wall, below the walkway.
+                var tile = _tilemap.GetTilePosition(point, 0);
+                var bank = tile + Vector2Int.up;
+                if (tile.y == 9 && _tilemap.TryGetTile(bank, 0, out var road) && road.IsWalkable())
+                    return _tilemap.GetWorldPosition(bank, 0);
+            }
+            return point;
+        }
+#endif
+
         public void SetupPath(Vector3[] wayPoints,
             MovementMode movementMode,
             EndOfPathActionType endOfPathAction,
@@ -1257,7 +1396,7 @@ namespace Pal3.Game.Actor.Controllers
                 _currentPath.Clear();
 
             if (reachedDestination)
-                FaceTeamLeaderOnArrival(endOfPathAction);
+                TurnAfterTeamSpread(endOfPathAction);
 
             _movementWaiter?.CancelWait();
             FinishTeamMovement();
@@ -1429,7 +1568,7 @@ namespace Pal3.Game.Actor.Controllers
 
             if (fromTilePosition == toTilePosition)
             {
-                FaceTeamLeaderOnArrival(endOfPathAction);
+                TurnAfterTeamSpread(endOfPathAction);
                 CompletePathSearch(endOfPathAction, isTeamMovement);
                 yield break;
             }
@@ -1519,14 +1658,25 @@ namespace Pal3.Game.Actor.Controllers
                 _actionController.PerformAction(_actor.GetIdleAction());
         }
 
-        internal void MoveForTeam(Vector2Int destination, HashSet<Vector2Int> obstacles,
-            ActorActionController leader, bool hideOnArrival, Action onUnreachable = null)
+        private void BeginTeamMovement(ActorActionController leader)
         {
             BeginScriptedMovement();
             _teamMovement = true;
             _teamLeader = leader;
             _ownsTeamCollisionIgnore = _actionController.TryIgnoreTeamCollision(leader);
+        }
 
+        internal void SpreadFromLeader(Vector3 destination, ActorActionController leader)
+        {
+            BeginTeamMovement(leader);
+            RotateTowards(Transform.Position, destination, MovementMode.Walk, float.PositiveInfinity);
+            SetupPath(new[] { destination }, MovementMode.Walk, EndOfPathActionType.Idle, ignoreObstacle: true);
+        }
+
+        internal void MoveForTeam(Vector2Int destination, HashSet<Vector2Int> obstacles,
+            ActorActionController leader, bool hideOnArrival, Action onUnreachable = null)
+        {
+            BeginTeamMovement(leader);
             StartCoroutine(FindPathAndMoveToTilePositionAsync(destination, MovementMode.Walk,
                 hideOnArrival ? EndOfPathActionType.DisposeSelf : EndOfPathActionType.Idle,
                 MovementToken, isTeamMovement: true, obstacles: obstacles, onUnreachable: onUnreachable));
@@ -1542,16 +1692,14 @@ namespace Pal3.Game.Actor.Controllers
             _teamLeader = null;
         }
 
-        private void FaceTeamLeaderOnArrival(EndOfPathActionType endOfPathAction)
+        private void TurnAfterTeamSpread(EndOfPathActionType endOfPathAction)
         {
 #if PAL3
             if (_teamLeader == null || endOfPathAction != EndOfPathActionType.Idle)
                 return;
 
-            Vector3 direction = _teamLeader.GameEntity.Transform.Position - Transform.Position;
-            direction.y = 0f;
-            if (direction.sqrMagnitude > 0.0001f)
-                Transform.Forward = direction.normalized;
+            // Role's team-open action reverses the final walking direction.
+            Transform.Forward = -Transform.Forward;
 #endif
         }
 
@@ -1661,12 +1809,11 @@ namespace Pal3.Game.Actor.Controllers
             BeginScriptedMovement();
             bool[] walkability = null;
 #if PAL3
-            var sceneManager = ServiceLocator.Instance.GetAllRegisteredServices().OfType<SceneManager>().FirstOrDefault();
+            var sceneManager = ServiceLocator.GetExisting<SceneManager>();
             GameScene scene = sceneManager?.GetCurrentScene();
             if (scene != null && ReferenceEquals(scene.GetTilemap(), _tilemap))
             {
-                var minimap = ServiceLocator.Instance.GetAllRegisteredServices()
-                    .OfType<GameSystems.Minimap.MinimapManager>().FirstOrDefault();
+                var minimap = ServiceLocator.GetExisting<GameSystems.Minimap.MinimapManager>();
                 walkability = minimap?.GetInteractionNavigationMap(scene)?.CaptureSwordBridgeWalkability(_currentLayerIndex);
             }
 #endif

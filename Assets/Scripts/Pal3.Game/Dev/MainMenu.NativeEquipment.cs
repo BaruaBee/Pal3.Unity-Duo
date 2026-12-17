@@ -204,9 +204,10 @@ namespace Pal3.Game.Dev
                     selectedCandidate = candidateId;
                 }
 
+                int? highlightId = view.Highlights.PreviewingDrag ? candidateId : selectedCandidate;
                 foreach (KeyValuePair<int, Image> pair in rowHighlights)
                 {
-                    SetNativeListRowSelected(pair.Value, selectedCandidate.HasValue && pair.Key == selectedCandidate.Value);
+                    SetNativeListRowSelected(pair.Value, pair.Key == highlightId);
                 }
 
                 int? previewCandidateId = previewUnequip ? null : (candidateId ?? selectedCandidate);
@@ -374,14 +375,15 @@ namespace Pal3.Game.Dev
                     Pal3.Instance.StartCoroutine(RestoreSelectedPreviewAfterFocusChange());
             }
 
-            AttachNativeRowHook(equipActionButton.gameObject, () => ApplyPreview(null, lockSelection: false));
+            AttachNativeRowHook(equipActionButton.gameObject, () => ApplyPreview(null, lockSelection: false),
+                previewOnTouchPress: true);
             AttachNativeRowHook(unequipActionButton.gameObject, () =>
             {
                 if (canUnequip)
                 {
                     ApplyPreview(null, lockSelection: false, previewUnequip: true);
                 }
-            }, onHoverExit: RestoreSelectedPreview, onDeselect: OnUnequipDeselect);
+            }, onHoverExit: RestoreSelectedPreview, onDeselect: OnUnequipDeselect, previewOnTouchPress: true);
 
             NativeButton("填补空装备栏",
                 new Rect(innerX, infoRect.yMax - 35f, innerW, 28f),
@@ -435,6 +437,12 @@ namespace Pal3.Game.Dev
             colQty.raycastTarget = false;
 
             Button preferred = null;
+            Selectable CommittedSelection() => selectedCandidate.HasValue
+                ? rowHighlights[selectedCandidate.Value].GetComponentInParent<Button>()
+                : equippedSlotButton;
+
+            unequipActionButton.GetComponent<NativeMenuControl>().CommittedSelection =
+                () => showingUnequipPreview ? unequipActionButton : CommittedSelection();
             if (candidates.Count == 0)
             {
                 DrawNativeEmptyListGridRows(view, scroll.content, listLayout, gridArtPath, 0);
@@ -471,6 +479,7 @@ namespace Pal3.Game.Dev
                         out Image highlight,
                         dimmed: !canEquip);
                     rowHighlights[itemId] = highlight;
+                    row.GetComponent<NativeMenuControl>().CommittedSelection = CommittedSelection;
 
                     AttachNativeRowHook(row.gameObject,
                         () => ApplyPreview(itemId, lockSelection: false),
@@ -600,7 +609,7 @@ namespace Pal3.Game.Dev
         {
             // Original PAL3 MainEquipUI::FillEquipList (mainequipui.cpp:1716-1959) builds the full
             // TypeArrayBuild list for the active slot category and greys out items where user[Role] is false.
-            var list = _inventory.GetAllItems()
+            var list = _inventory.GetItemsInBagOrder()
                 .Where(pair => pair.Value > 0 &&
                     _inventory.TryGetItemInfo(pair.Key, out GameItemInfo item) &&
                     MatchesNativeEquipmentSlot(slot, item))

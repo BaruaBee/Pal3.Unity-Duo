@@ -7,6 +7,7 @@ namespace Pal3.Game.Settings
 {
     using System;
     using System.Collections.Generic;
+    using Engine.Display;
     using Rendering;
     using UnityEngine;
     using UnityEngine.Rendering;
@@ -25,6 +26,7 @@ namespace Pal3.Game.Settings
         private UniversalRenderPipeline _pipeline;
         private UpscalingQuality _appliedQuality;
         private bool _dirty = true;
+        private readonly AdaptiveResolution _adaptive = new();
         private bool _disposed;
         private string _lastStatus;
         private (UpscalingMethod Method, bool Fallback, int Width, int Height, int OutputWidth, int OutputHeight) _statusKey;
@@ -34,6 +36,9 @@ namespace Pal3.Game.Settings
         private int _outputWidth;
         private int _outputHeight;
         private Camera _reportedCamera;
+        private Camera _battleCamera;
+        private IUpscalerContext _worldSpatial;
+        private IUpscalerContext _battleSpatial;
         private bool _postProcessingObserved;
 
         public event Action Changed;
@@ -83,10 +88,15 @@ namespace Pal3.Game.Settings
             return !IsReady ? "等待图形初始化" : _unavailable.TryGetValue(method, out string reason) ? reason : string.Empty;
         }
 
-        public void Invalidate() => _dirty = true;
+        public void Invalidate()
+        {
+            _adaptive.Reset();
+            _dirty = true;
+        }
 
         internal void OnDisplayResized()
         {
+            TrimSpatialContexts();
             _inputWidth = _inputHeight = 0;
             ResetHistory();
         }
@@ -102,6 +112,15 @@ namespace Pal3.Game.Settings
             foreach (var entry in _cameras)
                 if (entry.Key != null)
                     entry.Key.GetUniversalAdditionalCameraData().resetHistory = true;
+        }
+
+        // Only the frame loop samples load. Menu refreshes can call Update again in the same frame.
+        internal void SampleFrame(IDisplaySettings display)
+        {
+            if (_settings.UpscalingQuality == UpscalingQuality.Adaptive &&
+                display.Capabilities.Platform == DisplayPlatformKind.Android &&
+                UpscalingPolicy.SupportsAdaptive(EffectiveMethod))
+                _dirty |= _adaptive.Sample(Time.unscaledDeltaTime, display);
         }
 
         public void Update()
@@ -121,11 +140,21 @@ namespace Pal3.Game.Settings
             {
                 UpscalingMethod method = SelectMethod(pipelineChanged);
                 UpscalingQuality quality = _settings.UpscalingQuality;
+                if (quality == UpscalingQuality.Adaptive)
+                    quality = UpscalingPolicy.SupportsAdaptive(method) ? _adaptive.Quality : UpscalingQuality.Quality;
                 float scale = UpscalingPolicy.Scale(method, quality, _settings.ResolutionScale);
                 bool presetChanged = _appliedQuality != quality && UpscalingPolicy.HasNativePresets(method);
                 if (pipelineChanged || method != EffectiveMethod || presetChanged || !Mathf.Approximately(scale, _asset.renderScale))
                 {
                     _inputWidth = _inputHeight = 0;
+                    // On iOS, expiring and recreating a spatial scaler repeatedly leaves
+                    // native allocations behind. Reuse the two camera contexts while idle.
+                    // URP validates dimensions and options on the next acquire.
+                    UpscalingMetricsFeature.ContextObserved -= ObserveSpatialContext;
+                    if (pipelineChanged || Application.platform != RuntimePlatform.IPhonePlayer)
+                        TrimSpatialContexts();
+                    if (method == UpscalingMethod.MetalFXSpatial)
+                        UpscalingMetricsFeature.ContextObserved += ObserveSpatialContext;
                     EffectiveMethod = method;
                     _appliedQuality = quality;
                     string id = UpscalingPolicy.Id(method);
@@ -149,16 +178,44 @@ namespace Pal3.Game.Settings
                 bool cut = main != _main || Vector3.Distance(_lastPosition, main.transform.position) > 8f ||
                     Quaternion.Angle(_lastRotation, main.transform.rotation) > 45f;
                 ApplyCamera(main, _cameras[main], cut);
+                if (_main != main)
+                    _worldSpatial = null;
                 _main = main;
                 _lastPosition = main.transform.position;
                 _lastRotation = main.transform.rotation;
             }
+            // World and battle alternate on screen. Keep both MetalFX contexts in use
+            // while their cameras live, including during long encounters and exploration.
+            // URP still owns invalidation on resolution/options changes and pipeline disposal.
+            if (_main == null)
+                _worldSpatial = null;
+            else if (_worldSpatial != null)
+                _worldSpatial.lastUsedFrame = Time.frameCount;
+            if (_battleCamera == null)
+                _battleSpatial = null;
+            else if (_battleSpatial != null)
+                _battleSpatial.lastUsedFrame = Time.frameCount;
             string status = Status();
             if (_lastStatus != status)
             {
                 _lastStatus = status;
                 Changed?.Invoke();
             }
+        }
+
+        private void ObserveSpatialContext(Camera camera, IUpscalerContext context)
+        {
+            if (camera == _main)
+                _worldSpatial = context;
+            else if (camera == _battleCamera)
+                _battleSpatial = context;
+        }
+
+        // Let URP expire idle contexts. Active cameras will be observed again on render.
+        internal void TrimSpatialContexts()
+        {
+            _worldSpatial = null;
+            _battleSpatial = null;
         }
 
         private UpscalingMethod SelectMethod(bool pipelineChanged)
@@ -234,6 +291,11 @@ namespace Pal3.Game.Settings
         {
             if (_disposed || camera == null)
                 return;
+            if (_battleCamera != camera)
+            {
+                _battleCamera = camera;
+                _battleSpatial = null;
+            }
             TrackCamera(camera);
             var state = _cameras[camera];
             bool cut = Vector3.Distance(state.Position, camera.transform.position) > 8f ||
@@ -321,6 +383,8 @@ namespace Pal3.Game.Settings
                 _scenes.SceneLoadFinished -= OnSceneReload;
             RenderPipelineManager.beginCameraRendering -= OnBeginCamera;
             UpscalingMetricsFeature.FrameObserved -= ReportFrame;
+            UpscalingMetricsFeature.ContextObserved -= ObserveSpatialContext;
+            TrimSpatialContexts();
             foreach (var entry in _cameras)
                 if (entry.Key != null)
                     RestoreCamera(entry.Key, entry.Value);

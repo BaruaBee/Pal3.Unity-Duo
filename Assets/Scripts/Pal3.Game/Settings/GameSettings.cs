@@ -102,7 +102,7 @@ namespace Pal3.Game.Settings
             DebugLogConsole.AddCommand<bool>("Settings.IsDebugInfoEnabled",
                 "设置调试信息显示设定（true：开启，false：关闭）", _ => IsDebugInfoEnabled = _);
             DebugLogConsole.AddCommand<bool>("Settings.IsTurnBasedCombatEnabled",
-                "设置战斗开关（true：开启，false：自动胜利并跳过战斗）", _ => IsTurnBasedCombatEnabled = _);
+                "设置战斗开关（true：开启，false：秒杀接触到的敌人，战斗自动判胜（除必败战斗以外））", _ => IsTurnBasedCombatEnabled = _);
             DebugLogConsole.AddCommand<string>("Settings.GameDataFolderPath",
                 "设置自定义游戏数据文件夹路径", _ => GameDataFolderPath = NormalizeDirectoryPath(_));
             DebugLogConsole.AddCommand<string>("Settings.PreferredGameDataFolderPath",
@@ -274,6 +274,7 @@ namespace Pal3.Game.Settings
 
             ToonRendering = !SettingsStore.TryGet(nameof(ToonRendering), out bool toonRendering) || toonRendering;
             bool desktop = UnityEngineUtility.IsDesktopDevice();
+            GamepadVibration = SettingsStore.TryGet(nameof(GamepadVibration), out bool vibration) && vibration;
             ToonContactShadows = !SettingsStore.TryGet(nameof(ToonContactShadows), out bool contactShadows) || contactShadows;
             ToonCharacterLighting = !SettingsStore.TryGet(nameof(ToonCharacterLighting), out bool characterLighting)
                 || characterLighting;
@@ -303,6 +304,7 @@ namespace Pal3.Game.Settings
             bool hasCombatPreference = SettingsStore.TryGet(TurnBasedCombatPreference, out bool isTurnBasedCombatEnabled) ||
                 SettingsStore.TryGet(nameof(IsTurnBasedCombatEnabled), out isTurnBasedCombatEnabled);
             IsTurnBasedCombatEnabled = !hasCombatPreference || isTurnBasedCombatEnabled;
+            ApplyGameSpeed(SettingsStore.TryGet(nameof(GameSpeed), out float speed) && GameSpeeds.Contains(speed) ? speed : 1f);
 
             if (SettingsStore.TryGet(nameof(IsDebugInfoEnabled), out bool isDebugInfoEnabled))
             {
@@ -491,7 +493,53 @@ namespace Pal3.Game.Settings
             }
         }
 
-        private void TryRestoreRawStoreKey(string key, bool hadValue, string previousValue)
+        internal bool TrySaveGlobalSettings(bool combatEnabled, float speed, out Exception error)
+        {
+            error = null;
+            if (!GameSpeeds.Contains(speed))
+            {
+                error = new ArgumentOutOfRangeException(nameof(speed));
+                return false;
+            }
+
+            bool changeCombat = combatEnabled != IsTurnBasedCombatEnabled;
+            bool changeSpeed = speed != GameSpeed;
+            if (!changeCombat && !changeSpeed)
+                return true;
+
+            bool snapshotCaptured = false;
+            bool previousCombat = false;
+            float previousSpeed = 1f;
+            bool hadCombat = false;
+            bool hadSpeed = false;
+            try
+            {
+                hadCombat = changeCombat && SettingsStore.TryGet(TurnBasedCombatPreference, out previousCombat);
+                hadSpeed = changeSpeed && SettingsStore.TryGet(nameof(GameSpeed), out previousSpeed);
+                snapshotCaptured = true;
+                if (changeCombat)
+                    SettingsStore.Set(TurnBasedCombatPreference, combatEnabled);
+                if (changeSpeed)
+                    SettingsStore.Set(nameof(GameSpeed), speed);
+                SaveSettings();
+            }
+            catch (Exception exception)
+            {
+                if (snapshotCaptured && changeCombat)
+                    TryRestoreRawStoreKey(TurnBasedCombatPreference, hadCombat, previousCombat);
+                if (snapshotCaptured && changeSpeed)
+                    TryRestoreRawStoreKey(nameof(GameSpeed), hadSpeed, previousSpeed);
+                error = exception;
+                return false;
+            }
+
+            if (changeCombat)
+                ApplyTurnBasedCombat(combatEnabled);
+            ApplyGameSpeed(speed);
+            return true;
+        }
+
+        private void TryRestoreRawStoreKey<T>(string key, bool hadValue, T previousValue)
         {
             try
             {
@@ -507,6 +555,33 @@ namespace Pal3.Game.Settings
             catch (Exception rollbackError)
             {
                 EngineLogger.LogWarning($"Unable to roll back settings key '{key}': {rollbackError.Message}");
+            }
+        }
+
+        internal bool TrySaveStartupImport(string path, out Exception error)
+        {
+            string previousSaved = GameDataFolderPath;
+            string previousEffective = EffectiveGameDataFolderPath;
+            bool captured = false;
+            bool hadValue = false;
+            string raw = null;
+            try
+            {
+                hadValue = SettingsStore.TryGet(nameof(GameDataFolderPath), out raw);
+                captured = true;
+                RecordLoadedGameDataFolderPath(path, fromExplicitUserSelection: true);
+                SaveSettings();
+                error = null;
+                return true;
+            }
+            catch (Exception exception)
+            {
+                if (captured)
+                    TryRestoreRawStoreKey(nameof(GameDataFolderPath), hadValue, raw);
+                EffectiveGameDataFolderPath = previousEffective;
+                RestoreGameDataFolderPathFields(PreferredGameDataFolderPath, previousSaved);
+                error = exception;
+                return false;
             }
         }
 

@@ -21,6 +21,14 @@ namespace Pal3.BattleEditor
         private bool AbilityMenuOpen => _presenter.Controller != null &&
             _presenter.Page is BattleHudPage.Skills or BattleHudPage.Magic or BattleHudPage.Items;
 
+        // These compact panels fit above the portraits at a larger scale than the command wheel.
+        private float CommandPageScale => _presenter.Page switch
+        {
+            BattleHudPage.Commands => _interaction.WheelScaleFor(_viewport),
+            _ when _interaction.Touch && AbilityMenuOpen => 1.7f,
+            _ => _interaction.ScaleFor(_viewport)
+        };
+
         private Vector2 CommandPageOrigin(float scale) =>
             new(_viewport.BottomControls.x, _viewport.CanvasSize.y - 118 - 482 * scale);
 
@@ -39,23 +47,35 @@ namespace Pal3.BattleEditor
 
         private Rect CommandPanelViewport(Rect bounds)
         {
-            float scale = _interaction.ScaleFor(_viewport);
+            float scale = CommandPageScale;
             return new Rect(_viewport.ToViewport(CommandPageOrigin(scale) + bounds.position * scale), bounds.size * (scale * _viewport.Scale));
         }
 
-        private bool IsOutsideMenu(Vector2 point, string control)
+        private bool IsOutsideMenu(Vector2 point, string control, bool isTouch)
         {
             if (!_viewport.Viewport.Contains(point))
                 return false;
             if (AbilityMenuOpen)
                 return !AbilityMenuViewport().Contains(point);
+            if (_presenter.Page == BattleHudPage.Formation)
+            {
+                // Back commits a changed lineup when no actor is selected. A stray
+                // tap must never spend the turn, even if the lineup changed mid-tap.
+                return _viewport.SafeRect.Contains(point) && point.x >= _viewport.SafeRect.center.x &&
+                    _viewport.ToCanvas(point).y < _viewport.CanvasSize.y - 118 &&
+                    !CommandPanelViewport(FormationPanelBounds).Contains(point) &&
+                    HitControl(_viewport.ToCanvas(point), isTouch) == null &&
+                    (_presenter.FormationActor != null || !_battle.HasFormationChanges);
+            }
+            if (isTouch && _presenter.Page is BattleHudPage.Targets or BattleHudPage.Protection)
+                return control == null;
             bool passive = control == null || control.StartsWith("inspect:", StringComparison.Ordinal);
             return _presenter.Page == BattleHudPage.Ai && passive && !CommandPanelViewport(AiPanelBounds).Contains(point);
         }
 
         // Capture the whole outside tap so its release cannot activate a
         // control on the parent page or start a camera/actor operation.
-        private bool OutsideMenuGesture(BattleHudIntentKind phase, int pointer, Vector2 point, string control)
+        private bool OutsideMenuGesture(BattleHudIntentKind phase, int pointer, Vector2 point, string control, bool isTouch)
         {
             if (_outsidePointer.HasValue)
             {
@@ -66,12 +86,12 @@ namespace Pal3.BattleEditor
                     _retiredPointers.Add(pointer);
                     return true;
                 }
-                if ((point - _outsideStart).sqrMagnitude > 64)
+                if (IsTouchDrag(_outsideStart, point))
                     _outsideDragged = true;
                 if (phase is BattleHudIntentKind.PointerUp or BattleHudIntentKind.PointerCancel)
                 {
                     bool back = phase == BattleHudIntentKind.PointerUp && !_outsideDragged &&
-                        _presenter.Page == _outsidePage && IsOutsideMenu(point, control);
+                        _presenter.Page == _outsidePage && IsOutsideMenu(point, control, isTouch);
                     _outsidePointer = null;
                     _outsideDragged = false;
                     if (back)
@@ -80,7 +100,7 @@ namespace Pal3.BattleEditor
                 return true;
             }
             if (phase != BattleHudIntentKind.PointerDown || _presenter.CapturedPointerId.HasValue ||
-                _touchCandidatePointer.HasValue || !IsOutsideMenu(point, control))
+                _touchCandidatePointer.HasValue || !IsOutsideMenu(point, control, isTouch))
                 return false;
             _touchTargetArmed = null;
             _pointerTarget = null;

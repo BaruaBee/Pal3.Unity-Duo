@@ -19,8 +19,7 @@ namespace Pal3.Game.Settings
     public sealed class RenderingSettingsManager : IDisposable,
         ICommandExecutor<SettingChangedNotification>, ICommandExecutor<GameStateChangedNotification>
     {
-        private int _mainDisplayWidth;
-        private int _mainDisplayHeight;
+        private (int DisplayWidth, int DisplayHeight, int WindowWidth, int WindowHeight) _displaySize;
 
         private readonly GameSettings _gameSettings;
         private readonly UniversalRenderPipelineAsset _pipeline;
@@ -79,8 +78,7 @@ namespace Pal3.Game.Settings
             _originalAdditionalShadowAtlasResolution = _pipeline.additionalLightsShadowmapResolution;
             ApplyShadowAtlasBudget();
             _pipeline.msaaSampleCount = 1;
-            _mainDisplayWidth = Display.main.systemWidth;
-            _mainDisplayHeight = Display.main.systemHeight;
+            _displaySize = ReadDisplaySize();
 
             ApplyFrameRateLimit();
 
@@ -118,17 +116,20 @@ namespace Pal3.Game.Settings
 
         public void Update(float deltaTime)
         {
-            Upscaling.Update();
-            if (_focused && !_paused)
-                ApplyFrameRateLimit();
-            // This could happen on Android foldable devices
-            if (_mainDisplayWidth != Display.main.systemWidth ||
-                _mainDisplayHeight != Display.main.systemHeight)
+            // A window can resize independently of the display, including in split screen.
+            var size = ReadDisplaySize();
+            if (_displaySize != size)
             {
-                _mainDisplayWidth = Display.main.systemWidth;
-                _mainDisplayHeight = Display.main.systemHeight;
+                _displaySize = size;
                 OnResolutionChanged();
             }
+
+            if (_focused && !_paused)
+            {
+                ApplyFrameRateLimit();
+                Upscaling.SampleFrame(_display);
+            }
+            Upscaling.Update();
         }
 
         private void ApplyFrameRateLimit()
@@ -152,6 +153,9 @@ namespace Pal3.Game.Settings
             _paused = paused;
             _display.Invalidate();
         }
+
+        private static (int DisplayWidth, int DisplayHeight, int WindowWidth, int WindowHeight) ReadDisplaySize() =>
+            (Display.main.systemWidth, Display.main.systemHeight, Screen.width, Screen.height);
 
         private void OnResolutionChanged()
         {

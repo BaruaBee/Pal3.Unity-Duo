@@ -27,7 +27,7 @@ namespace Pal3.Game.State
             data.Items.Keys.All(id => _inventoryManager.TryGetItemInfo(id, out _));
 
         private bool ValidateCompletionSource(GameSaveSnapshot save) => save != null &&
-            save.Version == GameSaveSnapshot.CurrentVersion && save.Game == GameSaveSnapshot.CurrentGame &&
+            GameSaveSnapshot.SupportsVersion(save.Version) && save.Game == GameSaveSnapshot.CurrentGame &&
             save.CompletionSave && IsValidInheritance(NewGameInheritance.FromSnapshot(save));
 
         internal CompletionAvailability InspectCompletion(out NewGameInheritance data,
@@ -62,7 +62,7 @@ namespace Pal3.Game.State
                 }),
                 Money = data.Money,
                 PlayTimeSeconds = data.PlayTimeSeconds,
-                DefeatedMonsters = new HashSet<int>(data.DefeatedMonsters),
+                DefeatedMonsters = new List<int>(data.DefeatedMonsters),
                 Titles = data.Titles?.Copy(),
             };
             return true;
@@ -76,7 +76,7 @@ namespace Pal3.Game.State
             _playTime.Restore(prepared.PlayTimeSeconds);
             ServiceLocator.Instance.Get<BattleManager>().Progress.Restore(new SavedBattleProgress
             {
-                DefeatedMonsters = new HashSet<int>(prepared.DefeatedMonsters),
+                DefeatedMonsters = new List<int>(prepared.DefeatedMonsters),
             }, recalculateAttributes: false);
             ServiceLocator.Instance.Get<TitleAchievementManager>().Restore(prepared.Titles);
         }

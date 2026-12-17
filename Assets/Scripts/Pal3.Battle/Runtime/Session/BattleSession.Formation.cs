@@ -112,13 +112,28 @@ namespace Pal3.Battle
             return true;
         }
 
+        public bool HasFormationChanges
+        {
+            get
+            {
+                if (_formationInitialSlots == null)
+                    return false;
+                foreach (var actor in _actors)
+                {
+                    if (actor.Initial.Side == BattleSide.Ally &&
+                        _formationInitialSlots.TryGetValue(actor.Initial.InstanceId, out BattleSlot original) && original != actor.Slot)
+                        return true;
+                }
+                return false;
+            }
+        }
+
         public bool EndFormation(string controller)
         {
             EnsureOutsideProgressCallback();
             if (_formationController == null || controller != _formationController || Status != BattleSessionStatus.Running || IsBattleInputSuspended)
                 return false;
-            bool changed = _actors.Any(actor => actor.Initial.Side == BattleSide.Ally &&
-                _formationInitialSlots.TryGetValue(actor.Initial.InstanceId, out BattleSlot original) && original != actor.Slot);
+            bool changed = HasFormationChanges;
             ReleaseFormationBodies();
             if (changed)
             {
@@ -143,7 +158,7 @@ namespace Pal3.Battle
         private BattleFormationActor FormationActor(Actor actor)
         {
             int index = NativeActorIndex(actor);
-            int weapon = actor.Definition.Equipment.FirstOrDefault(item => item.Slot == 0)?.WeaponType ?? 0;
+            int weapon = actor.Definition.EquippedWeapon?.WeaponType ?? 0;
             return new BattleFormationActor(index, actor.Initial.ActorId, actor.Slot, weapon,
                 alive: actor.Alive, hp: actor.Hp, maxHp: actor.Attributes[0], states: actor.States.Keys,
                 taskCount: StageTaskCount(actor),

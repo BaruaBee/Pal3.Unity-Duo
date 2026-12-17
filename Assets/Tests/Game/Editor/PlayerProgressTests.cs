@@ -25,6 +25,53 @@ namespace Pal3.Game.Tests
 
     public sealed class PlayerProgressTests
     {
+#if PAL3
+        [TestCase(6225)]
+        [TestCase(6226)]
+        [TestCase(6227)]
+        [TestCase(6228)]
+        [TestCase(6229)]
+        [TestCase(6230)]
+        public void Pal3MedicineGrantsRespectExistingStackAndLegacyExcess(int id)
+        {
+            var notifications = new List<string>();
+            using var inventory = new InventoryManager(new Dictionary<int, GameItemInfo>
+            {
+                [id] = new() { Type = ItemType.Healing, Name = "药" },
+            }, notifications.Add, () => 1, () => true);
+            Assert.That(inventory.TryAdd(id, 101), Is.True);
+            Assert.That(inventory.GetQuantity(id), Is.EqualTo(99));
+            inventory.RestoreInventory(0, new Dictionary<int, int> { [id] = 98 });
+            inventory.Execute(new InventoryAddItemCommand(id, 2));
+            Assert.That(inventory.GetQuantity(id), Is.EqualTo(99));
+            inventory.Execute(new InventoryAddItemCommand(id, 1));
+            Assert.That(inventory.GetQuantity(id), Is.EqualTo(99));
+            Assert.That(notifications, Has.Count.EqualTo(1));
+
+            inventory.RestoreInventory(0, new Dictionary<int, int> { [id] = 102 });
+            Assert.That(inventory.TryAdd(id, 1), Is.False);
+            Assert.That(inventory.GetQuantity(id), Is.EqualTo(102));
+            Assert.That(inventory.TryTake(id, 4), Is.True);
+            Assert.That(inventory.TryAdd(id, 1), Is.True);
+            Assert.That(inventory.GetQuantity(id), Is.EqualTo(99));
+        }
+
+        [Test]
+        public void FullMedicineStackRejectsExchangeBeforeTakingMaterialsOrMoney()
+        {
+            using var inventory = new InventoryManager(new Dictionary<int, GameItemInfo>
+            {
+                [6201] = new() { Type = ItemType.Healing },
+                [6202] = new() { Type = ItemType.Healing },
+            });
+            inventory.RestoreInventory(20, new Dictionary<int, int> { [6201] = 2, [6202] = 99 });
+            Assert.That(inventory.TryApplyInventoryChanges(new Dictionary<int, long> { [6201] = -2, [6202] = 1 }, -10), Is.False);
+            Assert.That(inventory.GetQuantity(6201), Is.EqualTo(2));
+            Assert.That(inventory.GetQuantity(6202), Is.EqualTo(99));
+            Assert.That(inventory.GetTotalMoney(), Is.EqualTo(20));
+        }
+
+#endif
         [Test]
         public void NewGameUsesItsAuthoredWeaponAndRestoresExplicitLoadout()
         {
@@ -150,6 +197,28 @@ namespace Pal3.Game.Tests
             Assert.That(progress.GetMaximumAttributes(0), Is.EqualTo(maximumPreview));
             Assert.That(progress.PreviewEquipmentAttributes(0, EquipmentSlot.Clothing, 7), Is.EqualTo(progress.GetCurrentAttributes(0)));
             Assert.That(progress.PreviewEquipmentMaximumAttributes(0, EquipmentSlot.Clothing, 7), Is.EqualTo(maximumPreview));
+        }
+
+        [Test]
+        public void BagOrderKeepsPartialStacksAndAppendsReacquiredItems()
+        {
+            using var bag = new InventoryManager(new Dictionary<int, GameItemInfo>
+            {
+                [1] = new(),
+                [2] = new(),
+                [3] = new(),
+            });
+            bag.RestoreInventory(20, new Dictionary<int, int> { [3] = 2, [1] = 1, [2] = 1 });
+            Assert.That(bag.TryTake(3, 1), Is.True);
+            Assert.That(bag.TryApplyInventoryChanges(new Dictionary<int, long> { [3] = -1, [2] = -2 }), Is.False);
+            Assert.That(bag.GetItemsInBagOrder().Select(item => item.Key), Is.EqualTo(new[] { 3, 1, 2 }));
+            Assert.That(bag.TryTake(1, 1), Is.True);
+            Assert.That(bag.TryAdd(1, 2), Is.True);
+            Assert.That(bag.GetItemsInBagOrder().Select(item => item.Key), Is.EqualTo(new[] { 3, 2, 1 }));
+            Assert.That(bag.TryApplyInventoryChanges(new Dictionary<int, long> { [3] = -1 }), Is.True);
+            Assert.That(bag.TryApplyInventoryChanges(new Dictionary<int, long> { [3] = 1 }), Is.True);
+            Assert.That(bag.GetItemsInBagOrder().Select(item => item.Key), Is.EqualTo(new[] { 2, 1, 3 }));
+            Assert.That(bag.GetAllItems().Select(item => item.Key), Is.EqualTo(new[] { 1, 2, 3 }));
         }
 
         [Test]
@@ -359,6 +428,31 @@ namespace Pal3.Game.Tests
         }
 
         [Test]
+        public void RestoredTechniquesFollowDatabaseSlotsWithoutReorderingSpellsOrBattleSkills()
+        {
+            var skills = new Dictionary<int, SkillInfo>
+            {
+                [4301] = new() { Type = SkillType.Technique },
+                [4307] = new() { Type = SkillType.Technique },
+                [4302] = new() { Type = SkillType.Technique },
+                [3102] = new() { Type = SkillType.DamageMagic },
+                [3101] = new() { Type = SkillType.DamageMagic },
+            };
+            using var progress = Create(new Dictionary<int, GameItemInfo>(), skills: skills,
+                skillOrder: new[] { 3102, 4307, 4301, 3101, 4302 });
+            foreach (int id in new[] { 4301, 3102, 4307, 3101 })
+                progress.Execute(new ActorAddSkillCommand(0, id));
+
+            var saved = progress.CaptureProgress();
+            progress.Execute(new ResetGameStateCommand());
+            progress.RestoreProgress(saved);
+            Assert.That(progress.GetSkills(0).Select(skill => skill.Id), Is.EqualTo(new[] { 3101, 3102, 4307, 4301 }));
+            progress.Execute(new ActorAddSkillCommand(0, 4302));
+            Assert.That(progress.GetSkills(0).Select(skill => skill.Id), Is.EqualTo(new[] { 3101, 3102, 4307, 4301, 4302 }));
+            Assert.That(progress.CaptureBattleSkills(0).Select(skill => skill.Id), Is.EqualTo(new[] { 3101, 3102, 4301, 4302, 4307 }));
+        }
+
+        [Test]
         public void SkillUseAndCurrentAttributeSurviveResetAndRestore()
         {
             var skills = new Dictionary<int, SkillInfo>
@@ -499,10 +593,11 @@ namespace Pal3.Game.Tests
         }
 
         private static PlayerProgressManager Create(IDictionary<int, GameItemInfo> items,
-            InventoryManager inventory = null, IDictionary<int, SkillInfo> skills = null, int[] experienceThresholds = null) => new(
+            InventoryManager inventory = null, IDictionary<int, SkillInfo> skills = null, int[] experienceThresholds = null,
+            IReadOnlyList<int> skillOrder = null) => new(
             new Dictionary<int, CombatActorInfo>
             {
                 [ActorConstants.MainActorCombatActorIdMap[(PlayerActorId)0]] = new() { Level = 1 }
-            }, items, null, inventory, skills, experienceThresholds);
+            }, items, null, inventory, skills, experienceThresholds, skillOrder);
     }
 }

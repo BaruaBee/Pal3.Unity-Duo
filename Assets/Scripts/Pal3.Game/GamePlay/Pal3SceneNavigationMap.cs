@@ -547,7 +547,7 @@ namespace Pal3.Game.GamePlay
         }
 
         private static ObjectSnapshot MakeSnapshot(ScnObjectInfo info, ObjectSnapshot current, Vector3 position, Matrix4x4 rotation) =>
-            new(info, current.Active, position, rotation, current.ModelPath, current.NonBlocking, current.Fallen);
+            new(info, current.Active, position, rotation, current.ModelPath, current.NonBlocking, current.Fallen, current.CompletedChest);
 
         private void ApplyCommonFill(int index, ObjectSnapshot state, bool clear, int? effectiveMapLayer = null)
         {
@@ -618,7 +618,8 @@ namespace Pal3.Game.GamePlay
             if ((int)info.Type == 37 && sceneObject != null)
                 nonBlocking = modelPath?.EndsWith("2.pol", StringComparison.OrdinalIgnoreCase) != true;
             return new ObjectSnapshot(info, sceneObject?.IsActivated ?? info.InitActive != 0,
-                position, rotation, modelPath, nonBlocking, fallen);
+                position, rotation, modelPath, nonBlocking, fallen,
+                sceneObject is RareChestObject { Pal3ChestCompleted: true } or ChestObject { RewardCollected: true });
         }
 
         internal readonly struct ObjectSnapshot
@@ -630,9 +631,10 @@ namespace Pal3.Game.GamePlay
             internal readonly string ModelPath;
             internal readonly bool NonBlocking;
             internal readonly bool Fallen;
+            internal readonly bool CompletedChest;
 
             internal ObjectSnapshot(ScnObjectInfo info, bool active, Vector3 position,
-                Matrix4x4 rotation, string modelPath = null, bool? nonBlocking = null, bool fallen = false)
+                Matrix4x4 rotation, string modelPath = null, bool? nonBlocking = null, bool fallen = false, bool completedChest = false)
             {
                 Info = info;
                 Active = active;
@@ -641,6 +643,7 @@ namespace Pal3.Game.GamePlay
                 ModelPath = modelPath;
                 NonBlocking = nonBlocking ?? InitialNonBlocking(info);
                 Fallen = fallen;
+                CompletedChest = completedChest;
             }
         }
 
@@ -675,8 +678,11 @@ namespace Pal3.Game.GamePlay
 
         private static bool SameGeometry(ObjectSnapshot a, ObjectSnapshot b) =>
             a.Info.LayerIndex == b.Info.LayerIndex && a.Position == b.Position && a.Rotation == b.Rotation &&
-            a.Fallen == b.Fallen && a.ModelPath == b.ModelPath && a.Info.Type == b.Info.Type && a.Info.Name == b.Info.Name &&
-            a.Info.TileMapTriggerRect.Equals(b.Info.TileMapTriggerRect);
+            a.CompletedChest == b.CompletedChest && a.Fallen == b.Fallen && a.ModelPath == b.ModelPath && a.Info.Type == b.Info.Type && a.Info.Name == b.Info.Name &&
+            SameRect(a.Info.TileMapTriggerRect, b.Info.TileMapTriggerRect);
+
+        private static bool SameRect(GameBoxRect a, GameBoxRect b) =>
+            a.Left == b.Left && a.Top == b.Top && a.Right == b.Right && a.Bottom == b.Bottom;
 
         private bool Inside(int layer, int x, int y) => layer >= 0 && layer < _layers.Length &&
             x >= 0 && y >= 0 && x < _layers[layer].Width && y < _layers[layer].Height;
@@ -750,6 +756,9 @@ namespace Pal3.Game.GamePlay
 
         private void FillModel(Footprint result, ObjectSnapshot state)
         {
+            // Type 26/41 OnLoad clears its footprint without hiding the mesh.
+            if (state.CompletedChest)
+                return;
             ScnObjectInfo info = state.Info;
             int type = (int)info.Type;
             NavLayer projection = _layers[info.LayerIndex];
@@ -973,6 +982,7 @@ namespace Pal3.Game.GamePlay
             private readonly Func<string, byte[]> _readBytes;
             private readonly ScnSceneInfo _scene;
             private readonly Dictionary<string, NativeObb?> _cache = new(StringComparer.OrdinalIgnoreCase);
+            private readonly Dictionary<string, string> _authoredPaths = new(StringComparer.Ordinal);
 
             public ModelBounds(GameResourceProvider resources, ICpkFileSystem files, ScnSceneInfo scene)
             {
@@ -1011,11 +1021,16 @@ namespace Pal3.Game.GamePlay
             {
                 if (string.IsNullOrEmpty(info.Name) || info.Name.StartsWith('+'))
                     return string.Empty;
-                if (info.Name.StartsWith('_'))
-                    return FileConstants.GetGameObjectModelFileVirtualPath(_scene, info.Name);
-                return info.Name.Contains('.')
-                    ? FileConstants.GetGameObjectModelFileVirtualPath(info.Name)
-                    : FileConstants.GetGameItemModelFileVirtualPath(info.Name);
+                // Pointer hover can query the same authored model every frame.
+                // Explicit runtime model paths still bypass this scene-local lookup.
+                string name = info.Name;
+                if (_authoredPaths.TryGetValue(name, out string path))
+                    return path;
+                path = name.StartsWith('_') ? FileConstants.GetGameObjectModelFileVirtualPath(_scene, name) :
+                    name.Contains('.') ? FileConstants.GetGameObjectModelFileVirtualPath(name) :
+                    FileConstants.GetGameItemModelFileVirtualPath(name);
+                _authoredPaths.Add(name, path);
+                return path;
             }
 
             private NativeObb? Load(string path)

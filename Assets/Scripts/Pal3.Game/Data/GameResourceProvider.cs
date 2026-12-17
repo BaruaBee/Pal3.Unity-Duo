@@ -58,6 +58,11 @@ namespace Pal3.Game.Data
         private readonly IMaterialManager _materialManager;
         private readonly GameSettings _gameSettings;
 
+        internal RoomTransitionCache RoomCache
+        {
+            get;
+        }
+
         private readonly GdbFile _gameDatabase;
 
         private ITextureCache _textureCache;
@@ -88,6 +93,12 @@ namespace Pal3.Game.Data
             _textureLoaderFactory = Requires.IsNotNull(textureLoaderFactory, nameof(textureLoaderFactory));
             _textureFactory = Requires.IsNotNull(textureFactory, nameof(textureFactory));
             _materialManager = Requires.IsNotNull(materialManager, nameof(materialManager));
+            RoomCache = new RoomTransitionCache(materialManager, UnityEngineUtility.IsDesktopDevice() ||
+                (Application.isMobilePlatform && MobileResourcePolicy.CanKeepStreet(SystemInfo.systemMemorySize)));
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.OpenGLES3)
+                _uploadPolicy = new MobileResourcePolicy(SystemInfo.systemMemorySize);
+#endif
             _gameSettings = Requires.IsNotNull(gameSettings, nameof(gameSettings));
 
             _codepage = _gameSettings.Language == Language.SimplifiedChinese ? 936 : 950;
@@ -106,6 +117,7 @@ namespace Pal3.Game.Data
         public void Dispose()
         {
             CommandExecutorRegistry<ICommand>.Instance.UnRegister(this);
+            RoomCache.Clear();
 
             _textureCache?.DisposeAll();
 
@@ -206,6 +218,8 @@ namespace Pal3.Game.Data
         {
             return _gameDatabase.CombatActorInfos;
         }
+
+        internal IReadOnlyList<int> SkillOrder => _gameDatabase.SkillOrder;
 
         public IDictionary<int, SkillInfo> GetSkillInfos()
         {
@@ -450,26 +464,6 @@ namespace Pal3.Game.Data
             }
         }
 
-        public string GetVideoFilePath(string videoName)
-        {
-            string videoFolder = $"{_fileSystem.GetRootPath()}{FileConstants.MovieFolderName}{Path.DirectorySeparatorChar}";
-
-            if (!Directory.Exists(videoFolder))
-            {
-                throw new DirectoryNotFoundException($"Video directory does not exists: {videoFolder}");
-            }
-
-            HashSet<string> supportedVideoFormats = UnitySupportedVideoFormats.GetSupportedVideoFormats(Application.platform);
-
-            if (TryGetVideoFilePathInternal(videoFolder, videoName, supportedVideoFormats, out string matchedPath))
-            {
-                return matchedPath;
-            }
-
-            throw new FileNotFoundException($"Cannot find video file: {videoName} under path: {videoFolder}. " +
-                                $"Supported video formats are: {string.Join(" ", supportedVideoFormats)}");
-        }
-
         public bool TryGetVideoFilePath(string videoName, out string videoFilePath)
         {
             string videoFolder = $"{_fileSystem.GetRootPath()}{FileConstants.MovieFolderName}{Path.DirectorySeparatorChar}";
@@ -703,11 +697,38 @@ namespace Pal3.Game.Data
             return textureProvider.GetTexture(name);
         }
 
+        private readonly MobileResourcePolicy _uploadPolicy;
+
+        internal void FinishSceneUploads(bool completed)
+        {
+            if (_uploadPolicy == null)
+                return;
+
+            // Preloading can retire two sets even if loading or a scene listener throws.
+            if (_textureCache is TextureCache cache)
+                cache.TrimUnused(_uploadPolicy.BudgetBytes);
+
+            if (completed && _textureFactory is UnityTextureFactory factory)
+                _uploadPolicy.EndLoad(factory.UploadCount, Time.realtimeSinceStartupAsDouble);
+            else
+                _uploadPolicy.Cancel();
+        }
+
+        internal void CancelUploadObservation() => _uploadPolicy?.Cancel();
+
+        internal void UpdateSceneUploads()
+        {
+            if (_uploadPolicy is { Observing: true })
+                _uploadPolicy.Sample(Time.realtimeSinceStartupAsDouble);
+        }
+
         private ScnSceneInfo? _currentSceneInfo;
         private AsyncOperation _unload;
 
         public void Execute(ScenePreLoadingNotification notification)
         {
+            if (_uploadPolicy != null && _textureFactory is UnityTextureFactory factory)
+                _uploadPolicy.BeginLoad(factory.UploadCount);
             ScnSceneInfo next = notification.NewSceneInfo;
             ScnSceneInfo? previous = _currentSceneInfo;
             _currentSceneInfo = next;
@@ -723,7 +744,11 @@ namespace Pal3.Game.Data
             {
                 // The old scene is detached. Rooms sharing a model can keep reusing its resources.
                 string directory = FileConstants.GetGameObjectModelFileVirtualPath(outgoing, string.Empty);
-                _textureCache?.DisposeWhere(key => TextureProvider.IsWorldTextureInDirectory(key, directory));
+                bool OutgoingTexture(string key) => TextureProvider.IsWorldTextureInDirectory(key, directory);
+                if (_uploadPolicy?.BudgetBytes > 0 && _textureCache is TextureCache cache)
+                    cache.RetireWhere(OutgoingTexture, _uploadPolicy.TransitionBudgetBytes);
+                else
+                    _textureCache?.DisposeWhere(OutgoingTexture);
                 RemoveModelFiles<PolFile>(directory);
                 RemoveModelFiles<CvdFile>(directory);
                 if (_gameResourceFileCache.TryGetValue(typeof(NavFile), out var navigation))
@@ -744,6 +769,10 @@ namespace Pal3.Game.Data
 
         internal void ReleaseReloadableCaches()
         {
+            RoomCache.OnLowMemory();
+            _uploadPolicy?.OnLowMemory();
+            if (_textureCache is TextureCache cache)
+                cache.TrimUnused();
             // Hidden animated objects and chests retain playback state bound to a specific CVD
             // instance. Keep those models until scene teardown so reactivation reuses the same file.
             _fileSystem.DisposeAllInMemoryArchives();
@@ -763,8 +792,14 @@ namespace Pal3.Game.Data
         /// </summary>
         private void DisposeTemporaryInMemoryGameResources()
         {
-            // Clean up texture cache after exiting current scene block
-            _textureCache?.DisposeAll();
+            RoomCache.Clear();
+            if (_uploadPolicy?.BudgetBytes > 0 && _textureCache is TextureCache cache)
+            {
+                cache.DisposeWhere(key => !TextureProvider.IsWorldTexture(key));
+                cache.RetireWhere(TextureProvider.IsWorldTexture, _uploadPolicy.TransitionBudgetBytes);
+            }
+            else
+                _textureCache?.DisposeAll();
 
             // Clean up sprite cache after exiting current scene block
             foreach (ISprite sprite in _spriteCache.Values)

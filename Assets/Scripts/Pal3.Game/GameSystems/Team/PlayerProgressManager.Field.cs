@@ -10,6 +10,7 @@ namespace Pal3.Game.GameSystems.Team
     using System.Linq;
     using Core.Contract.Enums;
     using Core.DataReader.Gdb;
+    using Core.Primitives;
 
     public sealed partial class PlayerProgressManager
     {
@@ -187,6 +188,9 @@ namespace Pal3.Game.GameSystems.Team
 
         internal bool HasFieldEffect(FieldEffects effect) => (GetActiveFieldEffects(Get(0)) & effect) != 0;
 
+        internal uint GetContactEncounterCount(uint authoredCount) =>
+            HasFieldEffect(FieldEffects.LureMoreMonsters) ? 6u : Math.Clamp(authoredCount, 1u, 6u);
+
         internal bool HasFieldExperienceBoost => HasFieldEffect(FieldEffects.ExperienceBoost);
 
         internal bool TryGetActiveFieldEffects(out FieldEffects effects, out float remainingSeconds)
@@ -233,13 +237,83 @@ namespace Pal3.Game.GameSystems.Team
 
         internal ActorCombatStateType? GetFieldPoison(int actorId) => Get(actorId).FieldPoison;
 
-        internal bool UpdateFieldPoison(PlayerActorId actor, FloorType floor, float elapsed, float distance)
+        internal ActorCombatStateType? GetRolePoison(int actorId) => Get(actorId).RolePoison;
+
+        // Both games keep a poison flag per role but only one timer in the scene locale.
+        // SetCtrl carries that timer across equal poisons and otherwise starts at counter 1.
+        internal void TransferFieldPoison(int previous, int current)
+        {
+            _progress.TryGetValue(previous, out ActorProgress from);
+            if (previous == current)
+            {
+                // Native 204 still calls SetCtrl for the same leader. Keep a
+                // matching timer, but re-read a different role flag once.
+                if (from != null && from.RolePoison != from.FieldPoison)
+                    ResetTimer(from);
+                return;
+            }
+
+            if (_progress.TryGetValue(current, out ActorProgress to))
+            {
+                // SetCtrl reads the incoming role's fightstate, even if a
+                // saved locale on that actor still names another poison.
+                ResetTimer(to);
+                if (to.FieldPoison.HasValue && from?.FieldPoison == to.FieldPoison)
+                {
+                    to.FieldPoisonCounter = from.FieldPoisonCounter;
+                    to.FieldPoisonDistance = from.FieldPoisonDistance;
+                    to.FieldPoisonLastPosition = from.FieldPoisonLastPosition;
+                    to.FieldPoisonLastHurt = from.FieldPoisonLastHurt;
+                    to.FieldPoisonTime = from.FieldPoisonTime;
+                }
+            }
+
+            // Keep the outgoing locale intact until its timer has been copied.
+            if (from?.FieldPoison != null || from?.NativeRolePoison != null)
+                ResetTimer(from);
+
+            static void ResetTimer(ActorProgress actor)
+            {
+                actor.SetFieldPoison(actor.RolePoison);
+                if (actor.FieldPoison.HasValue)
+                    actor.FieldPoisonCounter = 1;
+            }
+        }
+
+        internal void ClearFieldPoisonPosition(int actorId)
+        {
+            if (_progress.TryGetValue(actorId, out ActorProgress progress))
+                progress.FieldPoisonLastPosition = null;
+        }
+
+        internal (bool Acquired, int Lost, bool FirstHit) UpdateFieldPoisonPosition(
+            PlayerActorId actor, FloorType floor, float elapsed, GameBoxVector3 position)
         {
             if (!_team.IsActorInTeam(actor))
-                return false;
+                return default;
 
-            int actorId = (int)actor;
-            ActorProgress progress = Get(actorId);
+            ActorProgress progress = Get((int)actor);
+            // Native role coordinates are planar. Elevation belongs to the rendered pose.
+            position.Y = 0;
+            float distance = 0f;
+            if (progress.FieldPoisonLastPosition is { } last)
+            {
+                float dx = position.X - last.X;
+                float dz = position.Z - last.Z;
+                distance = MathF.Sqrt(dx * dx + dz * dz);
+            }
+            var result = ApplyFieldPoison((int)actor, progress, floor, elapsed, distance);
+            if (progress.FieldPoison.HasValue)
+                progress.FieldPoisonLastPosition = position;
+            return result;
+        }
+
+        internal bool UpdateFieldPoison(PlayerActorId actor, FloorType floor, float elapsed, float distance) =>
+            _team.IsActorInTeam(actor) && ApplyFieldPoison((int)actor, Get((int)actor), floor, elapsed, distance).Acquired;
+
+        private (bool Acquired, int Lost, bool FirstHit) ApplyFieldPoison(
+            int actorId, ActorProgress progress, FloorType floor, float elapsed, float distance)
+        {
             ActorCombatStateType? terrainPoison = floor switch
             {
                 FloorType.Wet => ActorCombatStateType.PoisonWater,
@@ -252,36 +326,55 @@ namespace Pal3.Game.GameSystems.Team
                 progress.SetFieldPoison(terrainPoison);
 
             if (progress.FieldPoison is not { } poison)
-                return false;
+                return default;
 
-            if (!acquired)
-            {
+            int lost = 0;
+            bool firstHit = acquired || progress.FieldPoisonCounter == 0;
+            if (!firstHit)
                 progress.FieldPoisonTime += elapsed;
+            if (!acquired)
                 progress.FieldPoisonDistance += distance;
-            }
 
-            if (acquired || progress.FieldPoisonTime >= FieldPoisonDamageInterval)
+            bool hit = firstHit || progress.FieldPoisonTime >= FieldPoisonDamageInterval;
+            if (hit)
             {
                 const int hp = (int)ActorAttributeType.Hp;
-                int current = GetCurrentAttributes(actorId)[hp];
-                int maximum = GetMaximumAttributes(actorId)[hp];
+                var (current, maximum) = GetHp(actorId);
+                if (poison == ActorCombatStateType.PoisonEarth)
+                {
+                    // An explicit zero is a valid native accumulator. Only legacy saves lack a counter.
+                    progress.FieldPoisonLastHurt = firstHit || progress.FieldPoisonCounter == null
+                        ? maximum * 0.5f
+                        : Math.Min(float.MaxValue, progress.FieldPoisonLastHurt * 1.5f);
+                }
                 int damage = poison switch
                 {
-                    ActorCombatStateType.PoisonWind when acquired => current - Math.Max(1, current / 2),
+                    ActorCombatStateType.PoisonWind when firstHit => current - Math.Max(1, current / 2),
+                    ActorCombatStateType.PoisonThunder when firstHit => maximum / 2 + maximum % 2,
                     ActorCombatStateType.PoisonWind or ActorCombatStateType.PoisonThunder => 1,
                     ActorCombatStateType.PoisonWater => maximum / 2 + maximum % 2,
                     ActorCombatStateType.PoisonFire => (int)(maximum * 0.05f),
-                    // Earth poison can be loaded from a role record, which starts its damage accumulator at zero.
+                    ActorCombatStateType.PoisonEarth => progress.FieldPoisonLastHurt >= current
+                        ? current : (int)progress.FieldPoisonLastHurt,
                     _ => 0,
                 };
                 if (maximum > 0)
-                    progress.AttributeOverrides[hp] = Math.Max(1, current - damage);
+                {
+                    int remaining = Math.Max(1, current - damage);
+                    progress.AttributeOverrides[hp] = remaining;
+                    lost = Math.Max(0, current - remaining);
+                }
                 progress.FieldPoisonTime = 0f;
             }
 
+            // Retain the missing-counter marker across intermediate saves until the next tick.
+            if (progress.FieldPoisonCounter is { } counter)
+                progress.FieldPoisonCounter = counter == int.MaxValue ? counter : counter + 1;
+            else if (hit)
+                progress.FieldPoisonCounter = 1;
             if (progress.FieldPoisonDistance >= FieldPoisonTravelLimit)
                 progress.SetFieldPoison(null);
-            return acquired;
+            return (acquired, lost, firstHit);
         }
 
         private IEnumerable<PlayerActorId> FieldItemPoisonTargets(GameItemInfo item, PlayerActorId? target)
@@ -299,7 +392,7 @@ namespace Pal3.Game.GameSystems.Team
             foreach (PlayerActorId actor in _team.GetActorsInTeam())
             {
                 if ((range == TargetRangeType.FirstPartyAll || actor == target) &&
-                    GetFieldPoison((int)actor) is { } poison && removesPoison(poison))
+                    GetRolePoison((int)actor) is { } poison && removesPoison(poison))
                 {
                     yield return actor;
                 }
@@ -311,11 +404,19 @@ namespace Pal3.Game.GameSystems.Team
 
         private static bool IsValidFieldPoison(ActorProgress state)
         {
+            if (state.NativeRolePoison is int role && role != NoNativePoison && !IsPoison((ActorCombatStateType)role))
+                return false;
             return state.FieldPoison is { } poison
-                ? IsPoison(poison) &&
+                ? IsPoison(poison) && state.FieldPoisonCounter is null or >= 0 &&
+                    state.FieldPoisonLastHurt is >= 0f and <= float.MaxValue &&
+                    (poison == ActorCombatStateType.PoisonEarth || state.FieldPoisonLastHurt == 0f) &&
                     state.FieldPoisonTime is >= 0f and < FieldPoisonDamageInterval &&
+                    (state.FieldPoisonLastPosition is not { } last ||
+                        (float.IsFinite(last.X) && float.IsFinite(last.Y) && float.IsFinite(last.Z))) &&
                     state.FieldPoisonDistance is >= 0f and < FieldPoisonTravelLimit
-                : state.FieldPoisonTime == 0f && state.FieldPoisonDistance == 0f;
+                : state.FieldPoisonLastPosition == null &&
+                    state.FieldPoisonCounter == null && state.FieldPoisonLastHurt == 0f &&
+                    state.FieldPoisonTime == 0f && state.FieldPoisonDistance == 0f;
         }
 
         internal bool CanUseFieldSkill(PlayerActorId caster, int id, PlayerActorId? target)

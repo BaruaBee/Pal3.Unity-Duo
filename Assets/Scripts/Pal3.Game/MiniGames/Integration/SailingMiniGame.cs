@@ -37,6 +37,7 @@ namespace Pal3.Game.GameSystems.MiniGames
     using UnityEngine;
     using UnityEngine.InputSystem;
     using UnityEngine.UI;
+    using UI;
     using UI.NativeMenus;
     using Object = UnityEngine.Object;
     using Color = UnityEngine.Color;
@@ -321,16 +322,10 @@ namespace Pal3.Game.GameSystems.MiniGames
             // Native boat contact collects a small chest without starting a field interaction.
             var objects = ServiceLocator.Instance.Get<Minimap.MinimapManager>().GetInteractionNavigationMap(scene);
             if (objects?.TryGetObjectOwnerId(0, tile.x, tile.y, out int owner) != true ||
-                scene.GetSceneObject(owner) is not ChestObject { IsActivated: true } chest ||
-                !chest.IsInteractableBasedOnTimesCount())
+                scene.GetSceneObject(owner) is not ChestObject chest)
                 return;
 
-            int[] rewards = chest.ObjectInfo.Parameters;
-            chest.ChangeAndSaveActivationState(false);
-            if (rewards[0] != 0)
-                Pal3.Instance.Execute(new InventoryAddItemCommand(rewards[0], 1));
-            if (rewards[2] != 0)
-                Pal3.Instance.Execute(new InventoryAddMoneyCommand(rewards[2]));
+            chest.CollectSmallChest();
         }
 
         private void CheckEncounter(GameScene scene)
@@ -401,7 +396,9 @@ namespace Pal3.Game.GameSystems.MiniGames
             _status = Label("", new Vector2(0, 265), new Vector2(760, 50));
             Button turnLeft = Button("左舵", new Vector2(-310, -245), () => { });
             Button turnRight = Button("右舵", new Vector2(310, -245), () => { });
+            var rudders = new MenuHighlightGroup();
             var left = turnLeft.gameObject.AddComponent<MiniGamePointer>();
+            left.Directions = rudders;
             left.IsInputBlocked = () => !CanControl;
             left.Pressed = _ =>
             {
@@ -410,6 +407,7 @@ namespace Pal3.Game.GameSystems.MiniGames
             };
             left.Released = () => _heldTurn = 0;
             var right = turnRight.gameObject.AddComponent<MiniGamePointer>();
+            right.Directions = rudders;
             right.IsInputBlocked = () => !CanControl;
             right.Pressed = _ =>
             {
@@ -440,7 +438,7 @@ namespace Pal3.Game.GameSystems.MiniGames
         {
             var rect = MiniGameScreen.Rect(text, _hudRoot, new Vector2(90, 52), position);
             var image = rect.gameObject.AddComponent<Image>();
-            var button = rect.gameObject.AddComponent<Button>();
+            var button = rect.gameObject.AddComponent<MenuTapButton>();
             button.targetGraphic = image;
             button.navigation = new Navigation { mode = Navigation.Mode.None };
             var label = Label(text, Vector2.zero, new Vector2(90, 52));

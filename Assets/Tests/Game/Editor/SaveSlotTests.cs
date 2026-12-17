@@ -7,6 +7,7 @@ namespace Pal3.Game.Tests
 {
     using System;
     using System.IO;
+    using System.Linq;
     using System.Security.Cryptography;
     using System.Text;
     using NUnit.Framework;
@@ -96,7 +97,7 @@ namespace Pal3.Game.Tests
             Assert.That(SaveSlotStore.ReadImportedSnapshot(bytes, IsCurrentVariant), Is.Null);
             foreach (string payload in new[]
             {
-                "{\"Version\":" + (GameSaveSnapshot.CurrentVersion + 1) + "}",
+                "{\"Version\":" + (GameSaveSnapshot.LatestSupportedVersion + 1) + "}",
                 "{\"Version\":" + GameSaveSnapshot.CurrentVersion + ",\"Game\":\"FOREIGN\"}",
             })
             {
@@ -334,6 +335,33 @@ namespace Pal3.Game.Tests
 
         [TestCase("")]
         [TestCase(".bak")]
+        public void EmptySlotPublicationRejectsDirectoriesAtEitherPath(string suffix)
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            string path = store.GetSlotPath(1);
+            Directory.CreateDirectory(path + suffix);
+            Assert.That(store.FreeManualSlots().First(), Is.EqualTo(2));
+            Assert.That(store.Write(1, snapshot, IsCurrentVariant, replaceExisting: false), Is.False);
+            Assert.That(store.PublishEditorCopy(1, snapshot), Is.False);
+            Assert.That(Directory.Exists(path + suffix), Is.True);
+            Assert.That(File.Exists(path), Is.False);
+        }
+
+        [Test]
+        public void EmptySlotPublicationRejectsABackupDirectoryCreatedDuringTheWrite()
+        {
+            var store = new SaveSlotStore(_root);
+            var snapshot = new GameSaveSnapshot { City = "m01", Scene = "2", Money = 17 };
+            string path = store.GetSlotPath(1);
+            Assert.Catch<IOException>(() => store.Write(1, snapshot, IsCurrentVariant, replaceExisting: false,
+                onPrimaryOpened: () => Directory.CreateDirectory(path + ".bak")));
+            Assert.That(Directory.Exists(path + ".bak"), Is.True);
+            Assert.That(File.Exists(path), Is.False);
+        }
+
+        [TestCase("")]
+        [TestCase(".bak")]
         public void EmptySlotPublicationPreservesFilesCreatedDuringTheWrite(string suffix)
         {
             var store = new SaveSlotStore(_root);
@@ -450,7 +478,7 @@ namespace Pal3.Game.Tests
             string primary = store.GetSlotPath(1);
             string existing = File.ReadAllText(primary);
             string unknownData = new string('[', depth) + "true" + new string(']', depth);
-            string payload = $"{{\"AddedInNewerVersion\":{unknownData},\"Version\":{GameSaveSnapshot.CurrentVersion + 1}}}";
+            string payload = $"{{\"AddedInNewerVersion\":{unknownData},\"Version\":{GameSaveSnapshot.LatestSupportedVersion + 1}}}";
             using var sha256 = SHA256.Create();
             string digest = BitConverter.ToString(sha256.ComputeHash(Encoding.UTF8.GetBytes(payload))).Replace("-", string.Empty);
             string future = $"PAL3SAVE {digest}\n{payload}";
@@ -486,6 +514,286 @@ namespace Pal3.Game.Tests
         }
 
 #if PAL3A
+        [Test]
+        public void OriginalPlaneFogOnlyOmitsExactDefaults()
+        {
+            var data = new byte[0x34];
+            data[0] = 2;
+            BitConverter.GetBytes(100f).CopyTo(data, 0x1C);
+            BitConverter.GetBytes(1f).CopyTo(data, 0x28);
+            var horizontal = OriginalSaveImporter.ReadFog(data);
+            Assert.That(horizontal.PlaneNormal, Is.Null);
+            Assert.That(horizontal.End, Is.Zero);
+
+            BitConverter.GetBytes(0f).CopyTo(data, 0x28);
+            BitConverter.GetBytes(0.000001f).CopyTo(data, 0x24);
+            var small = OriginalSaveImporter.ReadFog(data);
+            Assert.That(small.PlaneNormal.Value.X, Is.EqualTo(0.000001f));
+            Assert.That(small.PlaneNormal.Value.Y, Is.Zero);
+        }
+
+        [TestCase(0)]
+        [TestCase(2)]
+        public void OriginalFogPreservesKnownFalloffWhileDistanceFogIsInactive(int mode)
+        {
+            var data = new byte[0x34];
+            data[0] = (byte)mode;
+            foreach (int falloff in new[] { 1, 2 })
+            {
+                BitConverter.GetBytes(falloff).CopyTo(data, 0x14);
+                Assert.That(OriginalSaveImporter.ReadFog(data).NativeFalloff, Is.EqualTo(falloff));
+            }
+            // Unrecognized bytes in an inactive field must not force another import.
+            BitConverter.GetBytes(-1).CopyTo(data, 0x14);
+            Assert.That(OriginalSaveImporter.ReadFog(data).NativeFalloff, Is.Zero);
+        }
+
+        [Test]
+        public void OriginalFogValidatesOnlyParametersUsedByItsMode()
+        {
+            var data = new byte[0x34];
+            BitConverter.GetBytes(float.NaN).CopyTo(data, 0x24);
+            BitConverter.GetBytes(float.NaN).CopyTo(data, 0x30);
+            Assert.That(OriginalSaveImporter.ReadFog(data).IsValid(), Is.True);
+            data[0] = 1;
+            BitConverter.GetBytes(1.0000001f).CopyTo(data, 16);
+            Assert.That(OriginalSaveImporter.ReadFog(data).Alpha, Is.EqualTo(255f));
+            Assert.That(OriginalSaveImporter.ReadFog(data).IsValid(), Is.True);
+            data[0] = 2;
+            Assert.That(OriginalSaveImporter.ReadFog(data).IsValid(), Is.False);
+            BitConverter.GetBytes(10f).CopyTo(data, 0x30);
+            Assert.That(OriginalSaveImporter.ReadFog(data).IsValid(), Is.False);
+            BitConverter.GetBytes(0f).CopyTo(data, 0x24);
+            BitConverter.GetBytes(float.NaN).CopyTo(data, 0x18);
+            Assert.That(OriginalSaveImporter.ReadFog(data).IsValid(), Is.True);
+        }
+
+        [Test]
+        public void TaskPicturesOptIntoNewerSlotProtectionOnlyWhenPresent()
+        {
+            var store = new SaveSlotStore(_root);
+            var save = new GameSaveSnapshot { City = "q01", Scene = "n04", TaskOrder = new[] { "023" } };
+            store.Write(1, save, IsCurrentVariant);
+            Assert.That(store.Read(1, IsCurrentVariant).Snapshot.Version, Is.EqualTo(2));
+            save.TaskPictures = new()
+            {
+                ["023"] = new byte[] { 1, 2, 3 }
+            };
+            Assert.That(save.Version, Is.EqualTo(GameSaveSnapshot.TaskPictureVersion));
+            store.Write(2, save, value => GameSaveSnapshot.SupportsVersion(value.Version));
+            var reread = store.Read(2, value => GameSaveSnapshot.SupportsVersion(value.Version)).Snapshot;
+            Assert.That(reread.Version, Is.EqualTo(GameSaveSnapshot.TaskPictureVersion));
+            Assert.That(reread.TaskPictures["023"], Is.EqualTo(save.TaskPictures["023"]));
+            Assert.That(store.Read(2, IsCurrentVariant).Snapshot, Is.Null);
+        }
+
+        [Test]
+        public void OriginalTasksUseDefinitionRowsAndOnlyUpgradeKnownArcImports()
+        {
+            var definitions = new TaskDefinitionFile(new[]
+            {
+                new Task { Id = "001", Type = "1" }, new Task { Id = "071", Type = "0" },
+            });
+            var data = new byte[4 + 0x8C];
+            data[0] = 1;
+            data[8] = 1;
+            var save = new GameSaveSnapshot();
+            OriginalSaveImporter.ReadTasks(data, save, definitions);
+            Assert.That(save.OpenedTasks, Is.EqualTo(new[] { "071" }));
+            data[4] = 1;
+            Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.ReadTasks(data, save, definitions));
+            data[8] = 2;
+            Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.ReadTasks(data, save, definitions));
+
+            using var manager = new TaskManager(definitions);
+            var legacy = new GameSaveSnapshot
+            {
+                OriginalArchiveSha256 = new string('a', 64),
+                OpenedTasks = new[] { "001" },
+                CompletedTasks = new[] { "000" },
+                TaskOrder = new[] { "001", "000" },
+                CompletedTaskSlots = new[] { "000" },
+            };
+            var upgraded = manager.ResolveOriginalTasks(legacy);
+            Assert.That(upgraded.OpenedTasks, Is.EqualTo(new[] { "071" }));
+            Assert.That(upgraded.CompletedTasks, Is.EqualTo(new[] { "001" }));
+            Assert.That(upgraded.TaskOrder, Is.EqualTo(new[] { "071", "001" }));
+            Assert.That(upgraded.CompletedTaskSlots, Is.EqualTo(new[] { "001" }));
+            Assert.That(legacy.CompletedTaskSlots, Is.EqualTo(new[] { "000" }));
+            Assert.That(legacy.OpenedTasks, Is.EqualTo(new[] { "001" }));
+            legacy.OriginalImportRevision = OriginalSaveImporter.TaskIndexFixRevision;
+            Assert.That(manager.ResolveOriginalTasks(legacy), Is.SameAs(legacy));
+            legacy.OriginalImportRevision = 0;
+            legacy.OriginalArchiveSha256 = null;
+            Assert.That(manager.ResolveOriginalTasks(legacy), Is.SameAs(legacy));
+        }
+
+        [Test]
+        public void OriginalTaskTailPreservesInvalidSeekAndDefaultsOnlyInvalidScales()
+        {
+            const int tail = 4 + 0x8C;
+            var data = new byte[tail + 24];
+            data[0] = 1;
+            data[tail] = 7;
+            float[] scales = { 1f, -1f, 0.3f, float.NaN, 0f };
+            var save = new GameSaveSnapshot();
+            for (int i = 0; i < scales.Length; i++)
+            {
+                save.Actors.Add(i, new SavedSceneActor());
+                BitConverter.GetBytes(scales[i]).CopyTo(data, tail + 4 + i * 4);
+            }
+            var definitions = new TaskDefinitionFile(new[] { new Task { Id = "094", Type = "0" } });
+            OriginalSaveImporter.ReadTasks(data, save, definitions);
+            Assert.That(save.NativeTaskSeek, Is.EqualTo(7));
+            Assert.That(save.SelectedTaskId, Is.Null);
+            for (int i = 0; i < scales.Length; i++)
+                Assert.That(save.Actors[i].Scale, Is.EqualTo(i == 2 ? 0.3f : 1f));
+            Assert.Throws<InvalidDataException>(() => OriginalSaveImporter.ReadTasks(data[..^1], save, definitions));
+        }
+
+        [TestCase(-1)]
+        [TestCase(7)]
+        public void EditingTaskCompletionKeepsUnmappedNativeSeek(int seek)
+        {
+            // PAL3A archives can have an open main task with SEEK still at -1.
+            var definitions = new TaskDefinitionFile(new[] { new Task { Id = "094", Type = "0" } });
+            var save = new GameSaveSnapshot
+            {
+                OpenedTasks = new[] { "094" },
+                TaskOrder = new[] { "094" },
+                NativeTaskSeek = seek,
+            };
+
+            TaskManager.EditTask(save, definitions, "094", 2);
+            Assert.That(save.CompletedTaskSlots, Is.EqualTo(new[] { "094" }));
+            Assert.That(save.SelectedTaskId, Is.Null);
+            Assert.That(save.NativeTaskSeek, Is.EqualTo(seek));
+
+            TaskManager.EditTask(save, definitions, "094", 1);
+            Assert.That(save.OpenedTasks, Is.EqualTo(new[] { "094" }));
+            Assert.That(save.NativeTaskSeek, Is.EqualTo(seek));
+        }
+
+        [Test]
+        public void LegacyOpenStageCannotHideCompletedTerminalStage()
+        {
+            var definitions = new TaskDefinitionFile(new[]
+            {
+                new Task { Id = "023", Type = "8" },
+                new Task { Id = "024", Type = "8", IsLastOne = "1" },
+            });
+            using var manager = new TaskManager(definitions);
+            manager.Execute(new TaskOpenCommand("023"));
+            manager.Execute(new TaskOpenCommand("024"));
+            manager.Execute(new TaskCompleteCommand("024"));
+            var opened = manager.GetOpenedTaskIds();
+            var completed = manager.GetCompletedTaskIds();
+            Assert.That(opened, Is.EqualTo(new[] { "023" }));
+            manager.RestoreTasks(opened, completed);
+            Assert.That(manager.GetTaskOrder(), Is.EqualTo(new[] { "024" }));
+            Assert.That(manager.GetCompletedTaskSlots(), Is.EqualTo(new[] { "024" }));
+            Assert.That(manager.GetOpenedTaskIds(), Is.EqualTo(opened));
+            Assert.That(manager.GetCompletedTaskIds(), Is.EqualTo(completed));
+
+            manager.RestoreTasks(opened, completed, order: opened, completedSlots: Array.Empty<string>());
+            Assert.That(manager.GetTaskOrder(), Is.EqualTo(opened));
+            Assert.That(manager.GetCompletedTaskSlots(), Is.Empty);
+        }
+
+        [Test]
+        public void LegacyIntermediateCompletionDoesNotFinishTheNextStage()
+        {
+            var definitions = new TaskDefinitionFile(new[]
+            {
+                new Task { Id = "023", Type = "8" },
+                new Task { Id = "024", Type = "8", IsLastOne = "1" },
+            });
+            using var manager = new TaskManager(definitions);
+            manager.RestoreTasks(Array.Empty<string>(), new[] { "023" });
+            Assert.That(manager.IsCompleted("023"), Is.False);
+            manager.Execute(new TaskOpenCommand("024"));
+            Assert.That(manager.IsCompleted("024"), Is.False);
+            manager.Execute(new TaskCompleteCommand("024"));
+            Assert.That(manager.IsCompleted("024"), Is.True);
+            manager.RestoreTasks(Array.Empty<string>(), new[] { "023" }, order: new[] { "023" });
+            Assert.That(manager.IsCompleted("023"), Is.True, "Explicit native slot flags are authoritative.");
+        }
+
+        [Test]
+        public void TaskStagesReplaceInPlaceAndKeepTheirOwnCompletionAndSelection()
+        {
+            var definitions = new TaskDefinitionFile(new[]
+            {
+                new Task { Id = "101", Type = "0" }, new Task { Id = "104", Type = "0" },
+                new Task { Id = "025", Type = "9" }, new Task { Id = "023", Type = "8" },
+                new Task { Id = "024", Type = "8", IsLastOne = "1" },
+            });
+            using var manager = new TaskManager(definitions);
+            manager.Execute(new TaskOpenCommand("025"));
+            manager.Execute(new TaskOpenCommand("023"));
+            manager.SelectTask("023");
+            manager.Execute(new TaskOpenCommand("101"));
+            Assert.That(manager.NativeTaskSeek, Is.EqualTo(2));
+            manager.Execute(new TaskOpenCommand("104"));
+            manager.Execute(new TaskCompleteCommand("101"));
+            manager.Execute(new TaskCompleteCommand("023"));
+            manager.Execute(new TaskOpenCommand("024"));
+            Assert.That(manager.IsCompleted("024"), Is.False);
+            Assert.That(manager.IsCompleted("104"), Is.False);
+            manager.Execute(new TaskCompleteCommand("024"));
+            var save = new GameSaveSnapshot
+            {
+                OpenedTasks = manager.GetOpenedTaskIds(),
+                CompletedTasks = manager.GetCompletedTaskIds(),
+                TaskOrder = manager.GetTaskOrder(),
+                CompletedTaskSlots = manager.GetCompletedTaskSlots(),
+                SelectedTaskId = manager.SelectedTaskId,
+                NativeTaskSeek = manager.NativeTaskSeek,
+            };
+            Assert.That(save.TaskOrder, Is.EqualTo(new[] { "104", "025", "024" }));
+            Assert.That(save.SelectedTaskId, Is.EqualTo("024"));
+            Assert.That(save.CompletedTasks, Does.Contain("101"));
+            Assert.That(save.CompletedTaskSlots, Is.EqualTo(new[] { "024" }));
+            TaskManager.EditTask(save, definitions, "025", 0);
+            Assert.That(save.NativeTaskSeek, Is.EqualTo(1));
+            manager.RestoreTasks(save.OpenedTasks, save.CompletedTasks, save.SelectedTaskId,
+                save.NativeTaskSeek, save.TaskOrder, save.CompletedTaskSlots);
+            Assert.That(manager.GetTaskOrder(), Is.EqualTo(new[] { "104", "024" }));
+            Assert.That(manager.IsCompleted("024"), Is.True);
+            Assert.That(manager.GetSelectedIndex(manager.GetMenuTasks()), Is.EqualTo(1));
+            TaskManager.EditTask(save, definitions, "101", 1);
+            Assert.That(save.OpenedTasks, Is.EqualTo(new[] { "101" }));
+            Assert.That(save.TaskOrder, Is.EqualTo(new[] { "101", "024" }));
+
+            TaskManager.EditTask(save, definitions, "024", 0);
+            Assert.That(save.SelectedTaskId, Is.Null);
+            Assert.That(save.NativeTaskSeek, Is.Null);
+        }
+
+        [Test]
+        public void TaskSelectionSurvivesFilteringAndChangesOnlyOnSelection()
+        {
+            using var manager = new TaskManager(new TaskDefinitionFile(new[]
+            {
+                new Task { Id = "092" }, new Task { Id = "024" }, new Task { Id = "022" },
+            }));
+            string[] opened = { "092", "missing", "024", "022" };
+            manager.RestoreTasks(opened, new[] { "010" }, "024", 3, new[] { "092", "missing", "024", "022", "010" });
+            Assert.That(manager.GetSelectedIndex(manager.GetOpenedTasks()), Is.EqualTo(1));
+            Assert.That(manager.NativeTaskSeek, Is.EqualTo(3));
+            manager.SelectTask("022");
+            Assert.That(manager.SelectedTaskId, Is.EqualTo("022"));
+            Assert.That(manager.NativeTaskSeek, Is.EqualTo(3));
+            manager.Execute(new TaskCompleteCommand("022"));
+            Assert.That(manager.GetSelectedIndex(manager.GetOpenedTasks()), Is.Zero);
+            var menu = manager.GetMenuTasks();
+            Assert.That(menu[manager.GetSelectedIndex(menu)].Id, Is.EqualTo("022"));
+            Assert.That(manager.IsCompleted("022"), Is.True);
+            manager.RestoreTasks(opened, Array.Empty<string>());
+            Assert.That(manager.SelectedTaskId, Is.Null);
+            Assert.That(manager.GetSelectedIndex(manager.GetOpenedTasks()), Is.Zero);
+        }
+
         [Test]
         public void DisposingServicesUnregistersTheTaskManager()
         {

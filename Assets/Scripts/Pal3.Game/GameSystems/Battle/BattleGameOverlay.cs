@@ -6,6 +6,7 @@
 namespace Pal3.Game.GameSystems.Battle
 {
     using System;
+    using System.Collections.Generic;
     using BattleEditor;
     using Engine.Services;
     using Game.Input;
@@ -37,10 +38,12 @@ namespace Pal3.Game.GameSystems.Battle
         private Image _debugPresentationBackdrop;
         private RawImage _debugPresentationImage;
         private BattleEditorGamepadInput _gamepad;
+        private GUIStyle _automaticToggleStyle;
+        private GUIStyle _automaticToggleSource;
+        private readonly PointerContacts _touchPointers = new();
         private int? _automaticToggleFinger;
         private bool _touchEvents;
         private bool _touchInput;
-        private bool _touchSeen;
         private bool _hadHudInput;
         private bool _blocksHud;
         private int _suppressGuiPointerThroughFrame = -1;
@@ -146,6 +149,10 @@ namespace Pal3.Game.GameSystems.Battle
             }
         }
 
+        private static bool UseTouchLayout(InputDevice device) => device == null
+            ? Application.isMobilePlatform || Touchscreen.current != null
+            : InputManager.IsTouchDevice(device);
+
         internal void Bind(BattleManager manager, BattleData data, BattlePreview view)
         {
             _manager = manager;
@@ -155,7 +162,8 @@ namespace Pal3.Game.GameSystems.Battle
             _hud.Presenter.AllowToolAiEditing = false;
             _hud.BindBattle(manager.Session, data, view, null, null);
             _hud.Presenter.RestoreMenuMemory(manager.MenuMemory);
-            _hud.SetInitialGamepad(ServiceLocator.GetExisting<InputManager>()?.GetLastActiveInputDevice() as Gamepad);
+            InputDevice activeDevice = ServiceLocator.GetExisting<InputManager>()?.GetLastActiveInputDevice();
+            _hud.SetInitialGamepad(activeDevice as Gamepad);
             _data = data;
             _view = view;
             _view.View.ExpandReferenceFraming = true;
@@ -164,15 +172,17 @@ namespace Pal3.Game.GameSystems.Battle
             _displayCamera.clearFlags = CameraClearFlags.SolidColor;
             _displayCamera.backgroundColor = Color.black;
             _displayCamera.cullingMask = 0;
-            _touchInput = Application.isMobilePlatform || Touchscreen.current != null;
+            _touchInput = UseTouchLayout(activeDevice);
             _hud.AcceptGuiPointer = !Application.isMobilePlatform;
             EnhancedTouchSupport.Enable();
             _touchEvents = true;
+            InputSystem.onDeviceChange += OnDeviceChange;
             Touch.onFingerDown += OnFingerDown;
             Touch.onFingerMove += OnFingerMove;
             Touch.onFingerUp += OnFingerUp;
             _hud.PointerTookControl += SuspendGamepad;
-            _hud.KeyboardTookControl += SuspendGamepad;
+            _hud.MouseScrolled += OnMouseScrolled;
+            _hud.KeyboardTookControl += OnKeyboardControl;
 #if PAL3
             _hud.ManualCommandSelected += manager.CancelQueuedRepeat;
 #endif
@@ -186,30 +196,44 @@ namespace Pal3.Game.GameSystems.Battle
                 return;
             if (!CanAcceptBattleInput() || _manager.Session == null)
                 return;
+            bool confirmOrCancel = input.Kind is BattleEditorGamepadIntentKind.Confirm or BattleEditorGamepadIntentKind.Cancel;
             if (_manager.ShowingGameOver)
             {
-                if (input.Kind is BattleEditorGamepadIntentKind.Confirm or BattleEditorGamepadIntentKind.Cancel)
+                if (confirmOrCancel)
+                {
+                    RecordGamepad();
                     _manager.ConfirmGameOver();
+                }
                 return;
             }
             if (_manager.Results is { } results)
             {
-                if (input.Kind == BattleEditorGamepadIntentKind.Cancel && results.StatisticsVisible)
-                    results.CloseStatistics();
-                else if (input.Kind is BattleEditorGamepadIntentKind.Confirm or BattleEditorGamepadIntentKind.Cancel)
-                    _manager.SkipResultStep();
+                if (confirmOrCancel)
+                {
+                    RecordGamepad();
+                    if (input.Kind == BattleEditorGamepadIntentKind.Cancel && results.StatisticsVisible)
+                        results.CloseStatistics();
+                    else
+                        _manager.SkipResultStep();
+                }
                 return;
             }
             if (_manager.Session.IsModalPresentation)
             {
                 if (input.Kind == BattleEditorGamepadIntentKind.Cancel)
+                {
+                    RecordGamepad();
                     _manager.Session.SkipModalPresentation();
+                }
                 return;
             }
             if (_manager.Session.IsCoAttackPresentationBlockingInput)
             {
-                if (input.Kind is BattleEditorGamepadIntentKind.Confirm or BattleEditorGamepadIntentKind.Cancel)
+                if (confirmOrCancel)
+                {
+                    RecordGamepad();
                     _manager.Session.SkipCoAttackPresentation();
+                }
                 return;
             }
             if (_manager.Session.Status != global::Pal3.Battle.BattleSessionStatus.Running)
@@ -219,6 +243,7 @@ namespace Pal3.Game.GameSystems.Battle
             if (input.Kind == BattleEditorGamepadIntentKind.Transport && CanToggleAutomatic ||
                 input.Kind == BattleEditorGamepadIntentKind.Cancel && _manager.AutomaticBattleEnabled && _manager.Session.PendingInputActor == null)
             {
+                RecordGamepad();
                 _manager.SetAutomaticBattle(false);
                 ReleaseAutomaticToggleHotControl();
                 return;
@@ -226,13 +251,52 @@ namespace Pal3.Game.GameSystems.Battle
 #if PAL3
             if (input.Kind == BattleEditorGamepadIntentKind.Repeat && _manager.TryQueueRepeat(_hud.Presenter.Page == BattleHudPage.Commands))
             {
-                _hud.SetInitialGamepad(_gamepad?.PointingDevice);
+                RecordGamepad();
+                _hud.SetInitialGamepad(_gamepad?.DispatchingDevice);
                 _hud.TakeGamepadInput(_manager.Session);
                 return;
             }
 #endif
+            if (input.Kind == BattleEditorGamepadIntentKind.Transport)
+                return;
             _hud.BindBattle(_manager.Session, _data, _view, null, null);
-            _hud.DispatchGamepadNavigation(_manager.Session, input, _gamepad);
+            if (_hud.DispatchGamepadNavigation(_manager.Session, input, _gamepad))
+                RecordGamepad();
+        }
+
+        // Device-reset replay has no dispatching device and must not take ownership.
+        private void RecordGamepad()
+        {
+            if (_gamepad?.DispatchingDevice is { added: true, enabled: true } pad)
+            {
+                ServiceLocator.GetExisting<InputManager>()?.RecordActiveDevice(pad);
+            }
+        }
+
+        private void CancelHudTouches()
+        {
+            _touchPointers.Clear();
+            _automaticToggleFinger = null;
+            _hud.CancelUnreleasedTouch();
+        }
+
+        private void OnDeviceChange(InputDevice device, InputDeviceChange change)
+        {
+            if (device is not Touchscreen || !InputManager.InterruptsPress(change))
+                return;
+            foreach (var key in _touchPointers.ForDevice(device.deviceId))
+                CancelTouch(key);
+        }
+
+        private void CancelTouch((int Device, int Touch) key)
+        {
+            int id = _touchPointers.End(key);
+            if (id == 0)
+                return;
+            if (_automaticToggleFinger == id)
+                _automaticToggleFinger = null;
+            else
+                _hud.SendPointer(BattleHudIntentKind.PointerCancel, id, default, isTouch: true);
         }
 
         private void OnFingerDown(Finger finger) => SendTouch(finger, BattleHudIntentKind.PointerDown);
@@ -244,11 +308,21 @@ namespace Pal3.Game.GameSystems.Battle
 
         private void SendTouch(Finger finger, BattleHudIntentKind phase)
         {
-            if (!CanAcceptBattleInput() || !isActiveAndEnabled || !Application.isFocused)
+            if (_applicationPaused || !CanAcceptBattleInput() || !isActiveAndEnabled || !Application.isFocused)
                 return;
             SyncHudInputFocus(canAcceptInput: true);
+            RouteTouch(finger, phase);
+        }
+
+        internal void RouteTouch(Finger finger, BattleHudIntentKind phase)
+        {
+            var key = (finger.screen.deviceId, finger.index);
             if (phase == BattleHudIntentKind.PointerDown)
             {
+                // Slot reuse proves a previous release was missed. Retire only
+                // that contact before assigning a new gesture id.
+                CancelTouch(key);
+                ServiceLocator.GetExisting<InputManager>()?.RecordActiveDevice(finger.screen);
                 ReleaseAutomaticToggleHotControl();
                 _hud.CancelGuiPointerForTouch();
             }
@@ -260,32 +334,38 @@ namespace Pal3.Game.GameSystems.Battle
                 phase = BattleHudIntentKind.PointerCancel;
             }
 
-            Vector2 toggleScreen = finger.lastTouch.screenPosition;
-            Vector2 togglePoint = new(toggleScreen.x, Screen.height - toggleScreen.y);
-            if (_automaticToggleFinger == finger.index)
+            // EnhancedTouch delivers ordered edges. Only Down can establish
+            // a capture. A stale Up after pause or removal must not create one.
+            int pointerId = phase switch
+            {
+                BattleHudIntentKind.PointerDown => _touchPointers.Begin(key),
+                BattleHudIntentKind.PointerUp or BattleHudIntentKind.PointerCancel => _touchPointers.End(key),
+                _ => _touchPointers.Current(key)
+            };
+            if (pointerId == 0)
+                return;
+            Vector2 screen = finger.lastTouch.screenPosition;
+            Vector2 point = new(screen.x, Screen.height - screen.y);
+            if (_automaticToggleFinger == pointerId)
             {
                 if (phase is BattleHudIntentKind.PointerUp or BattleHudIntentKind.PointerCancel)
                     _automaticToggleFinger = null;
                 return;
             }
-            if (phase == BattleHudIntentKind.PointerDown && CanToggleAutomatic && AutomaticToggleRect().Contains(togglePoint))
+            if (phase == BattleHudIntentKind.PointerDown && CanToggleAutomatic && AutomaticToggleRect().Contains(point))
             {
-                _automaticToggleFinger = finger.index;
+                _automaticToggleFinger = pointerId;
                 _manager.SetAutomaticBattle(false);
                 ReleaseAutomaticToggleHotControl();
                 return;
             }
-            if (phase == BattleHudIntentKind.PointerDown)
-                _touchSeen = true;
 
-            Vector2 screen = finger.lastTouch.screenPosition;
-            Vector2 point = new(screen.x, Screen.height - screen.y);
             if (TryHandleBlockingTouch(phase, point))
             {
                 return;
             }
 
-            _hud.SendPointer(phase, finger.index + 1, point, isTouch: true);
+            _hud.SendPointer(phase, pointerId, point, isTouch: true);
         }
 
         internal static Rect CurrentViewport() => FitViewport(new Rect(0, 0, Screen.width, Screen.height));
@@ -300,6 +380,9 @@ namespace Pal3.Game.GameSystems.Battle
                 return false;
             }
 
+            // A result or modal can take over between Down and Up, before
+            // the next HUD redraw. Do not wait for all other fingers to lift.
+            CancelHudTouches();
             Rect activeViewport = viewport ?? CurrentViewport();
             if (phase != BattleHudIntentKind.PointerDown || !activeViewport.Contains(point))
             {
@@ -326,6 +409,17 @@ namespace Pal3.Game.GameSystems.Battle
             return true;
         }
 
+        private static void OnMouseScrolled()
+        {
+            ServiceLocator.GetExisting<InputManager>()?.RecordActiveDevice(Mouse.current);
+        }
+
+        private void OnKeyboardControl()
+        {
+            ServiceLocator.GetExisting<InputManager>()?.RecordActiveDevice(Keyboard.current);
+            SuspendGamepad();
+        }
+
         private void SuspendGamepad()
         {
             _gamepad?.Suspend();
@@ -350,9 +444,7 @@ namespace Pal3.Game.GameSystems.Battle
             {
                 ReleaseAutomaticToggleHotControl();
                 SyncHudInputFocus(canAcceptInput: false);
-                _automaticToggleFinger = null;
-                if (_touchEvents && Touch.activeFingers.Count == 0)
-                    _hud.CancelUnreleasedTouch();
+                CancelHudTouches();
                 return;
             }
 
@@ -365,7 +457,7 @@ namespace Pal3.Game.GameSystems.Battle
             {
                 if (Touch.activeFingers.Count != 0)
                     return;
-                _hud.CancelUnreleasedTouch();
+                CancelHudTouches();
             }
 
             // IMGUI MouseMove is only delivered to editor windows.
@@ -533,7 +625,10 @@ namespace Pal3.Game.GameSystems.Battle
                 return false;
             _blocksHud = blocked;
             if (blocked)
+            {
+                CancelHudTouches();
                 _gamepad?.Suspend();
+            }
             _hud.ResetGamepadNavigation(_gamepad);
             return true;
         }
@@ -541,6 +636,8 @@ namespace Pal3.Game.GameSystems.Battle
         private void OnApplicationPause(bool paused)
         {
             _applicationPaused = paused;
+            if (paused)
+                CancelHudTouches();
             _hud.SuspendVitalDisplay();
         }
 
@@ -554,7 +651,7 @@ namespace Pal3.Game.GameSystems.Battle
 #if PAL3
                 _repeatKeyDown = false;
 #endif
-                _automaticToggleFinger = null;
+                CancelHudTouches();
                 ReleaseAutomaticToggleHotControl();
                 SuspendGamepad();
             }
@@ -569,6 +666,8 @@ namespace Pal3.Game.GameSystems.Battle
 
         internal void Release()
         {
+            _automaticToggleStyle = null;
+            _automaticToggleSource = null;
             _automaticToggleFinger = null;
             _frozenPointerSeconds = null;
             _observedDebugExitGeneration = 0;
@@ -581,13 +680,16 @@ namespace Pal3.Game.GameSystems.Battle
             if (_touchEvents)
             {
                 _touchEvents = false;
+                InputSystem.onDeviceChange -= OnDeviceChange;
+                _touchPointers.Clear();
                 Touch.onFingerDown -= OnFingerDown;
                 Touch.onFingerMove -= OnFingerMove;
                 Touch.onFingerUp -= OnFingerUp;
                 EnhancedTouchSupport.Disable();
             }
             _hud.PointerTookControl -= SuspendGamepad;
-            _hud.KeyboardTookControl -= SuspendGamepad;
+            _hud.MouseScrolled -= OnMouseScrolled;
+            _hud.KeyboardTookControl -= OnKeyboardControl;
 #if PAL3
             if (_manager != null)
                 _hud.ManualCommandSelected -= _manager.CancelQueuedRepeat;
@@ -714,18 +816,26 @@ namespace Pal3.Game.GameSystems.Battle
                         input.type == EventType.MouseUp && !mouse.leftButton.isPressed);
                 bool guiPointer = allowUserInput && !Application.isMobilePlatform && input.pointerType != PointerType.Touch &&
                     (Time.frameCount > _suppressGuiPointerThroughFrame || continuingMouseGesture);
-                bool automaticPointer = guiPointer && input.button == 0 && !continuingMouseGesture &&
+                bool automaticPointer = guiPointer && !HasForeignGuiHotControl && input.button == 0 && !continuingMouseGesture &&
                     CanToggleAutomatic && AutomaticToggleRect().Contains(input.mousePosition);
                 _hud.AcceptGuiPointer = guiPointer && !automaticPointer;
                 if (allowUserInput && !_hud.AcceptGuiPointer && !automaticPointer && (input.isMouse || input.isScrollWheel))
                     input.Use();
                 bool repaint = input.type == EventType.Repaint;
-                if (repaint && !_touchInput && _touchSeen && _touchEvents && Touchscreen.current != null &&
-                    Touch.activeFingers.Count == 0 && _hud.CanChangeInteractionProfile)
-                    _touchInput = true;
+                // Wait for release so a change of device cannot move a pressed control.
+                if (repaint && _touchEvents && Touch.activeFingers.Count == 0 && _hud.CanChangeInteractionProfile)
+                    _touchInput = UseTouchLayout(ServiceLocator.GetExisting<InputManager>()?.GetLastActiveInputDevice());
                 bool clicked = allowUserInput && !HasForeignGuiHotControl && _hud.AcceptGuiPointer &&
                     input.type == EventType.MouseDown && rect.Contains(input.mousePosition);
                 bool key = allowUserInput && !HasForeignGuiHotControl && BattleHudView.CanReadBattleKey(input);
+                // Normal command keys transfer control through KeyboardTookControl.
+                // Game-over and result screens also accept arbitrary keys to advance.
+                bool advanceKey = key && (_manager.ShowingGameOver || _manager.Results is { Completed: false } ||
+                    battle.IsCoAttackPresentationBlockingInput || battle.IsModalPresentation && input.keyCode == KeyCode.Escape);
+                if (advanceKey || clicked || automaticPointer && input.type == EventType.MouseDown)
+                {
+                    ServiceLocator.GetExisting<InputManager>()?.RecordActiveDevice(advanceKey ? Keyboard.current : Mouse.current);
+                }
 #if PAL3
                 if (key && input.keyCode == KeyCode.R)
                 {
@@ -744,6 +854,7 @@ namespace Pal3.Game.GameSystems.Battle
                 if (allowUserInput && !HasForeignGuiHotControl && CanToggleAutomatic &&
                     (key && input.keyCode == KeyCode.F5 || cancel && battle.PendingInputActor == null && battle.AreActiveAlliesAutomatic))
                 {
+                    ServiceLocator.GetExisting<InputManager>()?.RecordActiveDevice(key ? Keyboard.current : Mouse.current);
                     _manager.SetAutomaticBattle(false);
                     ReleaseAutomaticToggleHotControl();
                     input.Use();
@@ -810,26 +921,30 @@ namespace Pal3.Game.GameSystems.Battle
                     return;
                 }
 
-                _view.DrawBattleOverlay(battle, rect, insets, BattleHudView.ElementWheelVisible(battle, _hud.Presenter),
-                    _hud.NavigationFocusedControl);
+                bool wheelVisible = BattleHudView.ElementWheelVisible(battle, _hud.Presenter);
+                _view.DrawBattleOverlay(battle, rect, insets, wheelVisible, wheelVisible ? _hud.NavigationFocusedControl : null);
                 _view.DrawBattleNumbers(battle, rect, insets);
                 if (repaint)
                     DrawHud();
                 if (CanToggleAutomatic && (!input.isMouse || input.button == 0))
                 {
                     Rect toggle = AutomaticToggleRect();
-                    var style = new GUIStyle(GUI.skin.button)
+                    GUIStyle source = GUI.skin.button;
+                    Font font = BattleGui.GameFont;
+                    int size = Math.Max(1, Mathf.RoundToInt(16 * toggle.height / 40));
+                    if (_automaticToggleSource != source || _automaticToggleStyle == null ||
+                        _automaticToggleStyle.font != font || _automaticToggleStyle.fontSize != size)
                     {
-                        font = BattleGui.GameFont,
-                        fontSize = Math.Max(1, Mathf.RoundToInt(16 * toggle.height / 40))
-                    };
+                        _automaticToggleSource = source;
+                        _automaticToggleStyle = new GUIStyle(source) { font = font, fontSize = size };
+                    }
                     bool wasEnabled = GUI.enabled;
                     try
                     {
                         drewAutomaticToggle = allowUserInput && GUI.enabled;
                         int previousHotControl = GUIUtility.hotControl;
                         string label = _hud.ShowGamepadHints ? "关闭自动 (Start)" : "关闭自动战斗";
-                        bool pressed = GUI.Button(toggle, label, style);
+                        bool pressed = GUI.Button(toggle, label, _automaticToggleStyle);
                         if (allowUserInput)
                         {
                             if (previousHotControl == 0 && GUIUtility.hotControl != 0)

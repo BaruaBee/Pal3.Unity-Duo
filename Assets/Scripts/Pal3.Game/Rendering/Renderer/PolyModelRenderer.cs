@@ -54,9 +54,39 @@ namespace Pal3.Game.Rendering.Renderer
         private List<(RenderModelOpacity materials, ITexture2D firstFrame)> _waterSurfaces;
         private UnityEngine.Coroutine _waterAnimation;
 
+        private bool _suspended;
+
         protected override void OnDisableGameEntity()
         {
-            Dispose();
+            if (!_suspended)
+                Dispose();
+        }
+
+        private void OnDestroy()
+        {
+            if (_suspended)
+                Dispose();
+        }
+
+        internal void SuspendSceneModel()
+        {
+            StopWaterAnimation();
+            _suspended = true;
+            foreach (StaticMeshRenderer renderer in _meshRenderers)
+                renderer.RetainMeshOnDisable = true;
+            gameObject.SetActive(false);
+            GameEntity.SetParent(null, worldPositionStays: false);
+        }
+
+        internal void ResumeSceneModel(IGameEntity parent)
+        {
+            GameEntity.SetParent(parent, worldPositionStays: false);
+            _suspended = false;
+            foreach (StaticMeshRenderer renderer in _meshRenderers)
+                renderer.RetainMeshOnDisable = false;
+            gameObject.SetActive(true);
+            if (_waterSurfaces != null)
+                _waterAnimation = StartCoroutine(AnimateWaterTextures());
         }
 
         public void Render(PolFile polFile,
@@ -68,7 +98,8 @@ namespace Pal3.Game.Rendering.Renderer
             ITextureFactory textureFactory = null,
             bool animateWater = true,
             PolModelMode modelMode = PolModelMode.Game,
-            Func<int, int, PolSurfaceAppearance?> surfaceAppearance = null)
+            Func<int, int, PolSurfaceAppearance?> surfaceAppearance = null,
+            bool characterAttachment = false)
         {
             Dispose();
             _textureFactory = textureFactory ?? ServiceLocator.Instance.Get<ITextureFactory>();
@@ -83,9 +114,10 @@ namespace Pal3.Game.Rendering.Renderer
             var batches = new Dictionary<(RenderModelOpacity materials, Vector3Int cell, PolSurfaceAppearance? appearance), PolMeshBatch>();
             var textures = new List<(string name, ITexture2D texture)>(2);
             var immediate = new PolMeshBatch();
+            RendererType rendererType = characterAttachment ? RendererType.PolAttachment : RendererType.Pol;
             for (int i = 0; i < polFile.Meshes.Length; i++)
             {
-                RenderMeshInternal(polFile.NodeDescriptions[i], polFile.Meshes[i], batches, i, surfaceAppearance, textures, immediate);
+                RenderMeshInternal(polFile.NodeDescriptions[i], polFile.Meshes[i], batches, i, surfaceAppearance, textures, immediate, rendererType);
             }
             foreach (var entry in batches)
                 RenderGeometry("POL " + entry.Key.cell, entry.Value, entry.Key.materials, appearance: entry.Key.appearance);
@@ -227,23 +259,20 @@ namespace Pal3.Game.Rendering.Renderer
         private void RenderMeshInternal(PolGeometryNode meshNode, PolMesh mesh,
             Dictionary<(RenderModelOpacity materials, Vector3Int cell, PolSurfaceAppearance? appearance), PolMeshBatch> batches,
             int nodeIndex, Func<int, int, PolSurfaceAppearance?> surfaceAppearance,
-            List<(string name, ITexture2D texture)> textures, PolMeshBatch immediate)
+            List<(string name, ITexture2D texture)> textures, PolMeshBatch immediate, RendererType rendererType)
         {
-            Vector3[] positions = mesh.VertexInfo.GameBoxPositions.ToUnityPositions();
-            Vector3[] normals = _materialManager.RequiresNormals ? mesh.VertexInfo.GameBoxNormals.ToUnityNormals() : null;
-            UnityEngine.Color32[] colors = (_modelMode == PolModelMode.Authored || _materialManager.NativeLighting != null || surfaceAppearance != null) && (mesh.VertexFvfFlag & GameBoxVertexType.Diffuse) != 0
-                ? mesh.VertexInfo.DiffuseColors.ToUnityColor32s() : null;
+            ReadOnlySpan<GameBoxVector3> positions = mesh.VertexInfo.GameBoxPositions;
+            GameBoxVector3[] normals = _materialManager.RequiresNormals ? mesh.VertexInfo.GameBoxNormals : null;
+            Core.Primitives.Color32[] colors = (_modelMode == PolModelMode.Authored || _materialManager.NativeLighting != null || surfaceAppearance != null) && (mesh.VertexFvfFlag & GameBoxVertexType.Diffuse) != 0
+                ? mesh.VertexInfo.DiffuseColors : null;
             Bounds? sourceBounds = null;
             if (_modelMode == PolModelMode.Authored && positions.Length > 0)
             {
-                var bounds = new Bounds(positions[0], Vector3.zero);
-                foreach (Vector3 position in positions)
-                    bounds.Encapsulate(position);
+                var bounds = new Bounds(positions[0].ToUnityPosition(), Vector3.zero);
+                foreach (GameBoxVector3 position in positions)
+                    bounds.Encapsulate(position.ToUnityPosition());
                 sourceBounds = bounds;
             }
-            var uvs = new Vector2[mesh.VertexInfo.Uvs.Length][];
-
-            Vector2[] GetUvs(int index) => uvs[index] ??= mesh.VertexInfo.Uvs[index].ToUnityVector2s();
 
             for (int i = 0; i < mesh.Textures.Length; i++)
             {
@@ -294,7 +323,7 @@ namespace Pal3.Game.Rendering.Renderer
                     var key = (mainTexture.name, bakedLightmap.name, blendFlag, NativeMaterialId(mesh.Textures[i].Material, colors != null, appearance?.UnlitBackground == true));
                     if (!_meshMaterials.TryGetValue(key, out materials))
                     {
-                        materials = new RenderModelOpacity(_materialManager, RendererType.Pol, mainTexture, bakedLightmap, _tintColor, blendFlag,
+                        materials = new RenderModelOpacity(_materialManager, rendererType, mainTexture, bakedLightmap, _tintColor, blendFlag,
                             sourceMaterial: mesh.Textures[i].Material,
                             allowOpaqueAlphaOptimization: _modelMode == PolModelMode.Game && _materialManager.UsesToonRendering &&
                                 _materialManager.NativeLighting == null && appearance?.UnlitBackground != true);
@@ -303,7 +332,12 @@ namespace Pal3.Game.Rendering.Renderer
                     }
                 }
 
-                var map = new PolMeshIndexMap(positions.Length, mesh.Textures[i].GameBoxTriangles);
+                // Most hand-held POLs carry baked diffuse colors but no normals. The
+                // reader's constant up vector rotates with the hand and can darken
+                // the entire model. Split shared thin faces before reconstructing.
+                bool flatNormals = rendererType == RendererType.PolAttachment && _materialManager.UsesToonRendering &&
+                    (mesh.VertexFvfFlag & GameBoxVertexType.Normal) == 0;
+                var map = new PolMeshIndexMap(positions.Length, mesh.Textures[i].GameBoxTriangles, splitFaces: flatNormals);
                 if (map.SourceIndices.Length == 0)
                     continue;
                 bool sharedLighting = _materialManager.NativeLighting == null || bakedLightmap.texture != null || colors != null;
@@ -343,7 +377,8 @@ namespace Pal3.Game.Rendering.Renderer
                     vertexCount = map.SourceIndices.Length,
                 });
 #endif
-                geometry.Add(map, positions, normals, GetUvs(mainTextureIndex), GetUvs(Math.Max(lightmapIndex, 0)), colors, geometricNormals: appearance?.GeometricNormals == true);
+                geometry.Add(map, positions, normals, mesh.VertexInfo.Uvs[mainTextureIndex],
+                    mesh.VertexInfo.Uvs[Math.Max(lightmapIndex, 0)], colors, geometricNormals: flatNormals || appearance?.GeometricNormals == true);
                 if (!batchable)
                 {
                     IGameEntity entity = RenderGeometry(meshNode.Name, geometry, materials, sourceBounds, appearance);
@@ -440,13 +475,19 @@ namespace Pal3.Game.Rendering.Renderer
             }
         }
 
-        public void Dispose()
+        private void StopWaterAnimation()
         {
             if (_waterAnimation != null)
             {
                 StopCoroutine(_waterAnimation);
                 _waterAnimation = null;
             }
+        }
+
+        public void Dispose()
+        {
+            _suspended = false;
+            StopWaterAnimation();
 
             foreach (StaticMeshRenderer meshRenderer in _meshRenderers)
             {

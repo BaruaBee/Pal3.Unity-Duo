@@ -141,6 +141,10 @@ namespace Pal3.Game.Tests
             Assert.That(effects, Is.EqualTo(PlayerProgressManager.FieldEffects.ExperienceBoost));
             Assert.That(remaining, Is.EqualTo(35f).Within(0.001f));
 
+            Assert.That(actors.GetContactEncounterCount(2), Is.EqualTo(2u));
+            Assert.That(actors.GetContactEncounterCount(0), Is.EqualTo(1u));
+            Assert.That(actors.GetContactEncounterCount(9), Is.EqualTo(6u));
+
             // Activating another field item ORs its flag and refreshes the single shared 60s timer.
             Assert.That(actors.TryUseFieldItem(PlayerProgressManager.LuringPowderItemId, null), Is.True);
 #if PAL3
@@ -156,6 +160,8 @@ namespace Pal3.Game.Tests
             Assert.That(effects, Is.EqualTo(expectedCombined));
             Assert.That(remaining, Is.EqualTo(PlayerProgressManager.FieldEffectsDuration));
 
+            Assert.That(actors.GetContactEncounterCount(2), Is.EqualTo(6u));
+
             actors.UpdateFieldExperienceBoost(18f);
             var captured = actors.CaptureProgress();
             JObject savedJson = JObject.Parse(JsonConvert.SerializeObject(captured[0]));
@@ -164,6 +170,7 @@ namespace Pal3.Game.Tests
 
             // Expire completely, then verify RestoreProgress brings back both flags and remaining seconds.
             actors.UpdateFieldExperienceBoost(42f);
+            Assert.That(actors.GetContactEncounterCount(2), Is.EqualTo(2u));
             Assert.That(actors.TryGetActiveFieldEffects(out effects, out remaining), Is.False);
             Assert.That(effects, Is.EqualTo(PlayerProgressManager.FieldEffects.None));
             Assert.That(remaining, Is.Zero);
@@ -245,6 +252,39 @@ namespace Pal3.Game.Tests
             }
             Assert.That(registry.GetRegisteredExecutors<FlyingActorFlyToCommand>(), Has.No.Member(controller));
             Assert.That(registry.GetRegisteredExecutors<HuaYingSwitchBehaviourModeCommand>(), Has.No.Member(controller));
+        }
+
+        [Test]
+        public void ProtagonistFavorSurvivesBattleChangesButDoesNotEnterStoryExtrema()
+        {
+            using var favor = new FavorManager();
+#if PAL3
+            const int initial = 20;
+#elif PAL3A
+            const int initial = 0;
+#endif
+            Assert.That(favor.GetFavorByActor(0), Is.EqualTo(initial));
+            favor.RestoreFavor(new Dictionary<int, int> { [0] = -4 });
+            Assert.That(favor.GetFavorByActor(0), Is.EqualTo(16));
+            favor.ApplyBattleFavor(0, 16, 500);
+            Assert.That(favor.GetFavorByActor(0), Is.EqualTo(500));
+            Assert.That(favor.GetMostFavorableActorId(), Is.EqualTo(1));
+            favor.RestoreFavor(new Dictionary<int, int>());
+            Assert.That(favor.GetFavorByActor(0), Is.EqualTo(initial));
+        }
+
+        [TestCase(int.MinValue, 0, 25, int.MinValue + 25)]
+        [TestCase(int.MinValue + 19, 0, 1, int.MinValue + 20)]
+        [TestCase(int.MaxValue, 999, 998, int.MaxValue - 1)]
+        [TestCase(int.MaxValue, 999, 1000, int.MaxValue)]
+        [TestCase(int.MinValue, 0, -1, int.MinValue)]
+        public void BattleFavorAppliesDeltaBeforeConvertingToStoredOffset(int raw, int start, int finish, int expected)
+        {
+            using var favor = new FavorManager();
+            favor.RestoreFavor(new Dictionary<int, int> { [0] = unchecked(raw - 20) });
+            Assert.That(favor.GetFavorByActor(0), Is.EqualTo(raw));
+            favor.ApplyBattleFavor(0, start, finish);
+            Assert.That(favor.GetFavorByActor(0), Is.EqualTo(expected));
         }
 
         [Test]

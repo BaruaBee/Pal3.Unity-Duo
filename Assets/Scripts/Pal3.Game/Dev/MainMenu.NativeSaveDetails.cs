@@ -9,10 +9,12 @@ namespace Pal3.Game.Dev
     using System.Collections;
     using System.Collections.Generic;
     using System.Globalization;
+    using System.Linq;
     using System.Threading.Tasks;
     using Core.Command.SceCommands;
     using State;
     using TMPro;
+    using UI;
     using UI.NativeMenus;
     using UnityEngine;
     using UnityEngine.EventSystems;
@@ -277,7 +279,13 @@ namespace Pal3.Game.Dev
                 activeArtPath: SystemArt + "load2.tga",
                 disabledArtPath: SystemArt + "load3.tga");
             if (inherit)
+            {
+                // Match the pending slot rows. Loading may finish between
+                // the pointer update and LateUpdate, after a click was queued.
                 _inheritanceLoadButton = inheritanceLoad;
+                inheritanceLoad.enabled = false;
+                inheritanceLoad.image.overrideSprite = inheritanceLoad.spriteState.disabledSprite;
+            }
             NativeSavePushButton(
                 "删除进度",
                 new Rect(454, 500, 116, 32),
@@ -467,6 +475,7 @@ namespace Pal3.Game.Dev
                         {
                             _inheritanceCard = card;
                             _inheritanceLoadButton.interactable = CanLoadSelectedInheritance();
+                            _inheritanceLoadButton.enabled = true;
                         }
 #endif
                         Button row = rows[index];
@@ -586,7 +595,13 @@ namespace Pal3.Game.Dev
             NativeBegin(NativeMenuPage.Dialog, "选择存档分组", back, navigation: false);
             NativePanel(new Rect(90, 94, 620, 414));
             _nativeView.Text("Save group title", "选择存档分组", new Rect(128, 116, 544, 36), 24, NativeLight);
-            _nativeView.Text("Save group count", "99 个手动存档位 · 自动存档位于第一组", new Rect(128, 156, 544, 24), 16, NativeLight);
+            // The last slot number includes the reserved completion slot in PAL3A.
+            int manualSlots = Enumerable.Range(1, SaveSlotStore.ManualSlotCount).Count(SaveManager.IsManualSaveSlot);
+            string slotInfo = $"{manualSlots} 个手动存档位";
+#if PAL3A
+            slotInfo += $" · {SaveManager.CompletionSaveSlotIndex} 号为通关档";
+#endif
+            _nativeView.Text("Save group count", slotInfo + " · 自动存档位于第一组", new Rect(128, 156, 544, 24), 16, NativeLight);
             Button preferred = null;
             for (int group = 0; group < SaveGroupCount; group++)
             {
@@ -970,17 +985,22 @@ namespace Pal3.Game.Dev
             tagText.overflowMode = TextOverflowModes.Truncate;
 #endif
 
-            if (portraits.Count > 0)
+            void UpdatePortraits(bool lit)
             {
-                NativeSaveRowHighlight highlight = button.gameObject.AddComponent<NativeSaveRowHighlight>();
-                int slotIndex = card.Slot;
-                Action selected = () => _nativeSelectedSaveSlot = slotIndex;
-#if PAL3A
-                if (mode == NativeSaveMode.Inherit)
-                    selected = null;
-#endif
-                highlight.Configure(portraits.ToArray(), selected);
+                foreach (NativeSavePortraitSlot slot in portraits)
+                {
+                    if (slot.Image != null)
+                        slot.Image.sprite = lit ? slot.Bright : slot.Dark;
+                }
             }
+
+            int slotIndex = card.Slot;
+            Action selected = portraits.Count > 0 ? () => _nativeSelectedSaveSlot = slotIndex : null;
+#if PAL3A
+            if (mode == NativeSaveMode.Inherit)
+                selected = null;
+#endif
+            MenuHighlight.Attach(button, _nativeView.Highlights, UpdatePortraits, selected);
         }
 
         private void NativeSaveScreenshot(byte[] bytes, Rect bounds, Transform parent)
@@ -1130,63 +1150,6 @@ namespace Pal3.Game.Dev
                 Image = image;
                 Bright = bright;
                 Dark = dark;
-            }
-        }
-
-        private sealed class NativeSaveRowHighlight : MonoBehaviour,
-            IPointerEnterHandler,
-            IPointerExitHandler,
-            ISelectHandler,
-            IDeselectHandler
-        {
-            private NativeSavePortraitSlot[] _portraits = Array.Empty<NativeSavePortraitSlot>();
-            private Action _onSelected;
-            private bool _hovered;
-            private bool _selected;
-
-            internal void Configure(NativeSavePortraitSlot[] portraits, Action onSelected)
-            {
-                _portraits = portraits ?? Array.Empty<NativeSavePortraitSlot>();
-                _onSelected = onSelected;
-                ApplyState();
-            }
-
-            public void OnPointerEnter(PointerEventData eventData)
-            {
-                _hovered = true;
-                ApplyState();
-            }
-
-            public void OnPointerExit(PointerEventData eventData)
-            {
-                _hovered = false;
-                ApplyState();
-            }
-
-            public void OnSelect(BaseEventData eventData)
-            {
-                _selected = true;
-                _onSelected?.Invoke();
-                ApplyState();
-            }
-
-            public void OnDeselect(BaseEventData eventData)
-            {
-                _selected = false;
-                ApplyState();
-            }
-
-            private void ApplyState()
-            {
-                bool lit = _hovered || _selected;
-                for (int i = 0; i < _portraits.Length; i++)
-                {
-                    NativeSavePortraitSlot slot = _portraits[i];
-                    if (slot.Image != null)
-                    {
-                        slot.Image.sprite = lit ? slot.Bright : slot.Dark;
-                    }
-                }
             }
         }
     }

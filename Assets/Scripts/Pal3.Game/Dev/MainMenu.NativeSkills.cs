@@ -151,10 +151,26 @@ namespace Pal3.Game.Dev
 
 #if PAL3
             Rect infoRect = new Rect(10f, 125f, 192f, 414f);
-            DrawNativePicture(view, @"ui\GameMainUI\Magic\Info.tga", infoRect);
-            DrawNativePicture(view, @"ui\GameMainUI\Magic\xs.tga",
-                new Rect(18f, 128f, 176f, 242f),
-                preserveAspect: false, color: new Color(1f, 1f, 1f, 0.35f));
+            const string infoArt = @"ui\GameMainUI\Magic\Info.tga";
+            DrawNativePicture(view, infoArt, infoRect);
+
+            // Both original layers include a pale inset. Keep the frame and redraw the motif at native size.
+            Rect panel = new Rect(infoRect.x + 17f, infoRect.y + 4f, 156f, 242f);
+            DrawNativeSolidBox(view, "SkillDetailBackground", panel, Color.black);
+            view.Picture(infoArt, new Rect(infoRect.x + 34f, infoRect.y + 32f, 118f, 192f),
+                crop: new Rect(34f, 190f, 118f, 192f));
+
+            // Mirror the lower half of the nameplate so its rounded corners have no pale fringe.
+            Rect halfPlate = new Rect(infoRect.x + 45f, infoRect.y + 20f, 96f, 11f);
+            Rect plateCrop = new Rect(45f, 383f, 96f, 11f);
+            view.Picture(infoArt, halfPlate, crop: plateCrop);
+            Image upperPlate = view.Picture(infoArt, halfPlate, crop: plateCrop);
+            if (upperPlate != null)
+            {
+                upperPlate.rectTransform.localScale = new Vector3(1f, -1f, 1f);
+            }
+
+            DrawNativeSolidBox(view, "SkillDetailTint", panel, new Color32(76, 151, 104, 89));
 
             DrawNativePicture(view, @"ui\GameMainUI\Magic\ListFrame.tga", new Rect(212f, 125f, 372f, 394f));
             const float tabY = 124f;
@@ -351,9 +367,10 @@ namespace Pal3.Game.Dev
                 }
 
                 int? displayId = skillId ?? activeSkillId;
+                int? highlightId = view.Highlights.PreviewingDrag ? displayId : activeSkillId;
                 foreach (KeyValuePair<int, Image> pair in rowHighlights)
                 {
-                    pair.Value.enabled = activeSkillId.HasValue && pair.Key == activeSkillId.Value;
+                    pair.Value.enabled = pair.Key == highlightId;
                 }
 
                 if (!displayId.HasValue || !skillLookup.TryGetValue(displayId.Value, out var learned) ||
@@ -484,6 +501,11 @@ namespace Pal3.Game.Dev
                         new Rect(0f, 0f, rowWidth, rowHeight), NativeRowHighlight, row.transform);
                     highlight.enabled = activeSkillId == entry.Id;
                     rowHighlights[entry.Id] = highlight;
+                    // The rim and detail belong to the last completed selection.
+                    // A ScrollRect drag also selects its starting button on press.
+                    row.transition = Selectable.Transition.None;
+                    row.GetComponent<NativeMenuControl>().CommittedSelection = () => activeSkillId.HasValue
+                        ? rowHighlights[activeSkillId.Value].GetComponentInParent<Button>() : castButton;
 
                     string displayName = isFieldUsable ? $"{entry.Name} [场外]" : entry.Name;
                     TextMeshProUGUI nameTxt = view.Text("Name", displayName,

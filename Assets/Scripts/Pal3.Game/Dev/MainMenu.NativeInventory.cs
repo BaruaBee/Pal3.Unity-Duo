@@ -209,9 +209,10 @@ namespace Pal3.Game.Dev
                 }
 
                 int? displayId = itemId ?? activeItemId;
+                int? highlightId = view.Highlights.PreviewingDrag ? displayId : activeItemId;
                 foreach (KeyValuePair<int, Image> pair in rowHighlights)
                 {
-                    SetNativeListRowSelected(pair.Value, activeItemId.HasValue && pair.Key == activeItemId.Value);
+                    SetNativeListRowSelected(pair.Value, pair.Key == highlightId);
                 }
 
                 if (!displayId.HasValue || !_inventory.TryGetItemInfo(displayId.Value, out GameItemInfo item) ||
@@ -335,6 +336,8 @@ namespace Pal3.Game.Dev
                         },
                         out Image highlight);
                     rowHighlights[itemId] = highlight;
+                    row.GetComponent<NativeMenuControl>().CommittedSelection = () => activeItemId.HasValue
+                        ? rowHighlights[activeItemId.Value].GetComponentInParent<Button>() : useButton;
 
                     AttachNativeRowHook(row.gameObject,
                         () => UpdateInventoryDetail(itemId, lockSelection: false),
@@ -445,7 +448,7 @@ namespace Pal3.Game.Dev
         private List<KeyValuePair<int, int>> CollectNativeInventoryItems(int category)
         {
             var list = new List<KeyValuePair<int, int>>();
-            foreach (KeyValuePair<int, int> pair in _inventory.GetAllItems())
+            foreach (KeyValuePair<int, int> pair in _inventory.GetItemsInBagOrder())
             {
                 if (pair.Value <= 0 || !_inventory.TryGetItemInfo(pair.Key, out GameItemInfo item))
                 {
@@ -574,15 +577,15 @@ namespace Pal3.Game.Dev
 
             if (itemId == NavigationBeeItemId)
             {
-                if (!IsInMaze())
+                if (!TryUseNavigationBee())
                 {
                     PlayNativeSfx(NativeSfxError);
-                    NativeMessage(item.Name, "引路蜂只能在迷宫中使用。", () => ShowNativeInventory(category, page, itemId));
+                    string message = IsInMaze() ? "此处无法使用引路蜂。" : "引路蜂只能在迷宫中使用。";
+                    NativeMessage(item.Name, message, () => ShowNativeInventory(category, page, itemId));
                     return;
                 }
 
                 PlayNativeSfx(NativeSfxOk);
-                UseNavigationBee();
                 return;
             }
 

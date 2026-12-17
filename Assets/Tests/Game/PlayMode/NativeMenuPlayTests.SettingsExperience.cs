@@ -11,6 +11,7 @@ namespace Pal3.Game.Tests
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Dev;
+    using Engine.Services;
     using GameSystems.Battle;
     using NUnit.Framework;
     using Settings;
@@ -23,6 +24,15 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [TestCase(false, 1, 0, "由系统管理")]
+        [TestCase(true, 0, 0, "关闭")]
+        [TestCase(true, 1, 2, "开启")]
+        [TestCase(true, 1, 0, "开启（软件限帧）")]
+        public void VSyncValueReflectsActualPacing(bool configurable, int preference, int applied, string expected)
+        {
+            Assert.That(MainMenu.VSyncValue(configurable, preference, applied), Is.EqualTo(expected));
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator UpscalingCoordinatesLiveBloomAndStoryFiltersWithRenderedCameraData()
         {
@@ -89,6 +99,12 @@ namespace Pal3.Game.Tests
                 Button vsync = View().Selectables.OfType<Button>().FirstOrDefault(button => button.name.StartsWith("垂直同步："));
                 if (vsync != null && vsync.interactable)
                 {
+                    var label = vsync.GetComponentInChildren<TextMeshProUGUI>();
+                    string previousLabel = label.text;
+                    label.text = MainMenu.VSyncValue(true, 1, 0);
+                    label.ForceMeshUpdate();
+                    Assert.That(label.isTextTruncated, Is.False);
+                    label.text = previousLabel;
                     yield return Activate(vsync, "pad");
                     Assert.That(UnityEngine.EventSystems.EventSystem.current.currentSelectedGameObject.name, Does.StartWith("垂直同步："));
                 }
@@ -448,6 +464,141 @@ namespace Pal3.Game.Tests
             }
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SkippingBattlesPreservesForcedDefeatOnlyForTheMarkedEncounter()
+        {
+            yield return BootAndEnter();
+            var settings = Get<GameSettings>();
+            var coordinator = Get<BattleCoordinator>();
+            var progress = Get<BattleManager>().Progress;
+            bool enabled = settings.IsTurnBasedCombatEnabled;
+            try
+            {
+                settings.IsTurnBasedCombatEnabled = false;
+                var fight = new CombatEnterBossFightCommand(1, 0, 0, 0, 0, 0);
+                coordinator.Execute(new CombatSetUnbeatableCommand());
+                coordinator.Execute(fight);
+                Assert.That(coordinator.HasActiveBattle, Is.False);
+                Assert.That(progress.ScriptReportsSuccess, Is.False);
+                // PAL3 M10/1005 combines 131 and 83 before starting the fight with Luo Rulie.
+                coordinator.Execute(new CombatSetNoGameOverWhenLoseCommand());
+                coordinator.Execute(new CombatSetUnbeatableCommand());
+                coordinator.Execute(new CombatEnterBossFightCommand(0, 0, 0, 0, 0, 726));
+                Assert.That(progress.ScriptReportsSuccess, Is.False);
+                coordinator.Execute(new CombatSetNoGameOverWhenLoseCommand());
+                coordinator.Execute(fight);
+                Assert.That(progress.ScriptReportsSuccess, Is.True);
+            }
+            finally
+            {
+                settings.IsTurnBasedCombatEnabled = enabled;
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GlobalSpeedCyclesAndAppliesWhenReturningFromEditor()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var settings = Get<GameSettings>();
+            float original = settings.GameSpeed;
+            bool combat = settings.IsTurnBasedCombatEnabled;
+            try
+            {
+                Assert.That(settings.TrySaveGlobalSettings(combat, 1f, out _), Is.True);
+                menu.ShowMenu();
+                Call(menu, "OpenSaveEditor");
+                yield return EditorSourcesReady();
+                yield return Activate(ButtonFor("全局设置"), "pad");
+                yield return Activate(ButtonFor("游戏速度：1 倍"), "touch");
+                yield return Activate(ButtonFor("游戏速度：1.2 倍"), "pad");
+                yield return Activate(ButtonFor("游戏速度：1.5 倍"), "mouse");
+                yield return Activate(ButtonFor("游戏速度：2 倍"), "pad");
+                yield return Activate(ButtonFor("游戏速度：1 倍"), "touch");
+                Assert.That(Time.timeScale, Is.EqualTo(1f));
+                View().Back();
+                yield return EditorSourcesReady();
+                Assert.That(settings.GameSpeed, Is.EqualTo(1.2f));
+                Assert.That(settings.IsTurnBasedCombatEnabled, Is.EqualTo(combat));
+                Assert.That(Time.timeScale, Is.EqualTo(1.2f));
+                Assert.That(GameTimeProvider.Instance.IsPaused, Is.True);
+                yield return Activate(ButtonFor("全局设置"), "pad");
+                Assert.That(ButtonFor("游戏速度：1.2 倍"), Is.Not.Null);
+                Call(menu, "CloseNativeMenu");
+                yield return null;
+                Assert.That(Get<GameStateManager>().GetCurrentState(), Is.EqualTo(GameState.Gameplay));
+                Assert.That(GameTimeProvider.Instance.IsPaused, Is.False);
+                Assert.That(Time.timeScale, Is.EqualTo(1.2f));
+
+                var saves = Get<SaveManager>();
+                foreach (float speed in new[] { 1.2f, 2f })
+                {
+                    Assert.That(settings.TrySaveGlobalSettings(combat, speed, out _), Is.True);
+                    yield return null;
+                    double before = saves.PlayTimeSeconds;
+                    double elapsed = 0;
+                    for (int frame = 0; frame < 5; frame++)
+                    {
+                        yield return null;
+                        Assert.That(Time.timeScale, Is.EqualTo(speed));
+                        Assert.That(GameTimeProvider.Instance.DeltaTime, Is.EqualTo(Time.deltaTime));
+                        elapsed += Mathf.Min(Time.unscaledDeltaTime, Time.maximumDeltaTime);
+                    }
+                    Assert.That(elapsed, Is.Positive);
+                    Assert.That(saves.PlayTimeSeconds - before, Is.EqualTo(elapsed).Within(.00001d));
+                }
+            }
+            finally
+            {
+                if (menu.IsOpen)
+                    menu.HideMenu();
+                Assert.That(settings.TrySaveGlobalSettings(combat, original, out _), Is.True);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GlobalCombatSettingsAllowDiscardAndRetryWhenSavingFails()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var field = typeof(MainMenu).GetField("_gameSettings", Members);
+            object original = field.GetValue(menu);
+            var store = new FaultInjectedPlayModeKeyValueStore();
+            using var settings = new GameSettings(store, "", "", RuntimePlatform.OSXPlayer);
+            settings.InitOrLoadSettings();
+            try
+            {
+                menu.ShowMenu();
+                field.SetValue(menu, settings);
+                store.FailCommit = () => new PlayerPrefsException("Commit failed");
+                Call(menu, "ShowEditorGlobalSettings");
+                View().Back();
+                yield return EditorSourcesReady();
+
+                foreach (bool retry in new[] { false, true })
+                {
+                    yield return Activate(ButtonFor("全局设置"), "pad");
+                    yield return Activate(ButtonFor("开启战斗：开启"), "pad");
+                    yield return Activate(ButtonFor("游戏速度：1 倍"), "touch");
+                    View().Back();
+                    yield return null;
+                    Assert.That(View().Title, Is.EqualTo("重试保存"));
+                    Assert.That(settings.IsTurnBasedCombatEnabled, Is.True);
+                    if (retry)
+                        store.FailCommit = null;
+                    yield return Activate(ButtonFor(retry ? "重试保存" : "放弃修改"), "pad");
+                    yield return EditorSourcesReady();
+                    Assert.That(settings.IsTurnBasedCombatEnabled, Is.EqualTo(!retry));
+                    Assert.That(settings.GameSpeed, Is.EqualTo(retry ? 1.2f : 1f));
+                }
+            }
+            finally
+            {
+                field.SetValue(menu, original);
+                menu.HideMenu();
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
         public IEnumerator SettingsExperienceCategoriesDependenciesAndBattleSwitch()
         {
@@ -457,6 +608,7 @@ namespace Pal3.Game.Tests
             bool battles = settings.IsTurnBasedCombatEnabled;
             bool toon = settings.ToonRendering;
             bool contact = settings.ToonContactShadows;
+            bool vibration = settings.GamepadVibration;
             bool automatic = settings.IsAutomaticCombatEnabled;
             var method = settings.Upscaling;
             var quality = settings.UpscalingQuality;
@@ -475,14 +627,42 @@ namespace Pal3.Game.Tests
                     AssertVisibleControlsFit(View(), category);
                     Assert.That(View().Selectables.OfType<Button>().Any(button => button.name.StartsWith("人物配音")), Is.False);
                 }
+                yield return Activate(ButtonFor("操作"), "mouse");
+                yield return Activate(ButtonFor("手柄震动：" + (vibration ? "开启" : "关闭")), "pad");
+                Assert.That(settings.GamepadVibration, Is.EqualTo(!vibration));
+                yield return Activate(ButtonFor("手柄震动：" + (vibration ? "关闭" : "开启")), "mouse");
+                Assert.That(settings.GamepadVibration, Is.EqualTo(vibration));
+
+                var ao = UnityEngine.Rendering.VolumeManager.instance.stack.GetComponent<ScreenSpaceAmbientOcclusionVolumeOverride>();
+                Assert.That(ao.mode, Is.EqualTo(ScreenSpaceAmbientOcclusionMode.GTAO));
+                Assert.That(ao.useComputeShader, Is.False);
+                Assert.That(ao.temporalFilter, Is.False);
+                Assert.That(ao.method, Is.EqualTo(ScreenSpaceAmbientOcclusionNoiseMethod.InterleavedGradient),
+                    "Without temporal filtering, the GTAO sample pattern must stay fixed between frames.");
                 yield return Activate(ButtonFor("游戏"), "mouse");
                 settings.IsAutomaticCombatEnabled = true;
                 settings.IsTurnBasedCombatEnabled = true;
                 Call(menu, "ShowNativeSettings");
+                Assert.That(View().Selectables.Any(control => control.name.StartsWith("开启战斗：")), Is.False);
+                Call(menu, "OpenSaveEditor");
+                yield return EditorSourcesReady();
+                yield return CaptureSettingsNativeFrame(captureSize, "EditorSources");
+                yield return Activate(ButtonFor("全局设置"), "touch");
+                Assert.That(NativeLabel("开启战斗 hint"), Is.EqualTo("关闭后秒杀接触到的敌人，战斗自动判胜（除必败战斗以外）"));
+                Assert.That(View().Title, Is.EqualTo("全局设置"));
+                AssertVisibleControlsFit(View(), "全局设置");
+                yield return CaptureSettingsNativeFrame(captureSize, "EditorSettings");
                 yield return Activate(ButtonFor("开启战斗：开启"), "pad");
+                Assert.That(ButtonFor("开启战斗：关闭"), Is.Not.Null);
+                Assert.That(settings.IsTurnBasedCombatEnabled, Is.True);
+                View().Back();
+                yield return EditorSourcesReady();
+                Assert.That(Field(menu, "_editDraft"), Is.Null);
+                Call(menu, "ShowNativeSettings");
                 Assert.That(settings.IsTurnBasedCombatEnabled, Is.False);
                 Assert.That(Get<BattleCoordinator>().EncountersEnabled, Is.False);
                 Assert.That(View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "自动战斗：开启").interactable, Is.False);
+                Assert.That(NativeLabel("自动战斗 hint"), Does.Contain("标题画面"));
                 Assert.That(settings.IsAutomaticCombatEnabled, Is.True, "Disabling battles must retain the automatic battle preference.");
                 yield return CaptureSettingsNativeFrame(new Vector2Int(1280, 720), "SettingsExperience-Game");
                 yield return Activate(ButtonFor("画面"), "touch");
@@ -514,6 +694,7 @@ namespace Pal3.Game.Tests
                 settings.IsAutomaticCombatEnabled = automatic;
                 settings.ToonRendering = toon;
                 settings.ToonContactShadows = contact;
+                settings.GamepadVibration = vibration;
                 settings.Upscaling = method;
                 settings.UpscalingQuality = quality;
                 settings.AntiAliasing = samples;

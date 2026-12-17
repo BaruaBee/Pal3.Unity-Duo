@@ -6,6 +6,7 @@
 namespace Pal3.Game.Settings
 {
     using System;
+    using System.Collections.ObjectModel;
     using System.ComponentModel;
     using System.Runtime.CompilerServices;
     using Constants;
@@ -176,6 +177,14 @@ namespace Pal3.Game.Settings
                     NotifyPropertyChanged();
                 }
             }
+        }
+
+        private bool _gamepadVibration;
+
+        public bool GamepadVibration
+        {
+            get => _gamepadVibration;
+            internal set => SetBooleanOption(ref _gamepadVibration, value);
         }
 
         private bool _toonContactShadows = true;
@@ -448,6 +457,19 @@ namespace Pal3.Game.Settings
             }
         }
 
+        internal static readonly ReadOnlyCollection<float> GameSpeeds = Array.AsReadOnly(new[] { 1f, 1.2f, 1.5f, 2f });
+
+        public float GameSpeed { get; private set; } = 1f;
+
+        protected void ApplyGameSpeed(float speed)
+        {
+            if (GameSpeed == speed)
+                return;
+
+            GameSpeed = speed;
+            NotifyPropertyChanged(nameof(GameSpeed));
+        }
+
         internal const string TurnBasedCombatPreference = "TurnBasedCombatEnabled";
 
         private bool _isTurnBasedBattleEnabled = true;
@@ -459,11 +481,16 @@ namespace Pal3.Game.Settings
             {
                 if (_isTurnBasedBattleEnabled != value)
                 {
-                    _isTurnBasedBattleEnabled = value;
                     SettingsStore.Set(TurnBasedCombatPreference, value);
-                    NotifyPropertyChanged();
+                    ApplyTurnBasedCombat(value);
                 }
             }
+        }
+
+        protected void ApplyTurnBasedCombat(bool enabled)
+        {
+            _isTurnBasedBattleEnabled = enabled;
+            NotifyPropertyChanged(nameof(IsTurnBasedCombatEnabled));
         }
 
         #endregion

@@ -126,7 +126,7 @@ namespace Pal3.Game.State
             {
                 bool ValidItems(NewGameInheritance data) => data?.IsValid() == true &&
                     data.Items.Keys.All(id => itemIds?.Contains(id) == true);
-                var save = ReadValidated(payload, value => value != null && value.Version == GameSaveSnapshot.CurrentVersion &&
+                var save = ReadValidated(payload, value => value != null && GameSaveSnapshot.SupportsVersion(value.Version) &&
                     value.Game == GameSaveSnapshot.CurrentGame &&
                     (!value.CompletionSave || ValidItems(NewGameInheritance.FromSnapshot(value))), out _);
                 if (save == null)
@@ -159,7 +159,7 @@ namespace Pal3.Game.State
                 // Stream past world state and script records without constructing a JObject tree.
                 var serializer = new JsonSerializer { MetadataPropertyHandling = MetadataPropertyHandling.Ignore };
                 ListEntry entry = serializer.Deserialize<ListEntry>(reader);
-                if (entry == null || reader.Read() || entry.Version != GameSaveSnapshot.CurrentVersion ||
+                if (entry == null || reader.Read() || !GameSaveSnapshot.SupportsVersion(entry.Version) ||
                     entry.Game != GameSaveSnapshot.CurrentGame || entry.Money < 0 ||
                     !SaveManager.IsResourceName(entry.City) || !SaveManager.IsResourceName(entry.Scene) ||
                     entry.Formation.Count > 5 || !SaveScreenshot.IsValid(entry.Screenshot))

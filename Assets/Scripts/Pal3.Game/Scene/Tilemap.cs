@@ -46,18 +46,34 @@ namespace Pal3.Game.Scene
         private readonly Dictionary<int, HashSet<Vector2Int>> _monsterObstacles = new();
 
 #if PAL3
-        private readonly HashSet<SceneObjects.SpecialSwitchObject> _monsterBarriers = new();
+        private readonly HashSet<SceneObjects.SceneObject> _monsterBarriers = new();
 
-        internal void SetMonsterBarrier(SceneObjects.SpecialSwitchObject special, bool active)
+        internal void SetMonsterBarrier(SceneObjects.SceneObject obstacle, bool active)
         {
             if (active)
-                _monsterBarriers.Add(special);
-            else
-                _monsterBarriers.Remove(special);
+            {
+                // The side passages in M24/1 use both operable gates and
+                // fixed panels. Monsters are kinematic and cannot rely on
+                // the player's physical collision against either one.
+                if (obstacle is not SceneObjects.SpecialSwitchObject)
+                {
+                    if (!obstacle.SceneInfo.Is("m24", "1") || obstacle.ObjectInfo.Id is not (10 or 11 or 12 or 14 or 15 or 16 or 17))
+                        return;
+
+                    // An already open gate has no collider on reload. Use Unity's
+                    // null check before accessing a possibly missing component.
+                    var box = obstacle.GetGameEntity().GetComponent<UnityEngine.BoxCollider>();
+                    if (box == null || !box.enabled || box.isTrigger)
+                        return;
+                }
+                _monsterBarriers.Add(obstacle);
+            }
+            else if (!_monsterBarriers.Remove(obstacle))
+                return;
 
             // Rebuild the union lazily. Removing one of two overlapping
             // obstacles must leave the other's cells blocked.
-            _monsterObstacles.Remove(special.ObjectInfo.LayerIndex);
+            _monsterObstacles.Remove(obstacle.ObjectInfo.LayerIndex);
         }
 
         private readonly HashSet<SceneObjects.SceneObject> _playerBarriers = new();
@@ -106,39 +122,102 @@ namespace Pal3.Game.Scene
             _playerObstacles.Remove(obstacle.ObjectInfo.LayerIndex);
         }
 
-        // North wall of M06/3, columns 41 through 146 on the first walkable row.
-        private static readonly UnityEngine.RectInt PenglaiWallMargin = new(41, 211, 106, 1);
+        internal UnityEngine.RectInt NorthWallMargin
+        {
+            get; set;
+        }
 
-        internal bool HasPenglaiUndergroundWall
+        internal UnityEngine.RectInt SouthWallMargin
+        {
+            get; set;
+        }
+
+        private bool HasWallMargin => NorthWallMargin.width > 0 || SouthWallMargin.width > 0;
+
+        internal bool HasWesternIceSlide
         {
             get; set;
         }
 
         internal Vector2Int PreparePointerApproach(int layer, Vector2Int from, HashSet<Vector2Int> obstacles)
         {
-            if (!HasPenglaiUndergroundWall || layer != 0)
+            if (!HasWallMargin || layer != 0)
                 return from;
 
-            foreach (Vector2Int tile in PenglaiWallMargin.allPositionsWithin)
+            foreach (Vector2Int tile in NorthWallMargin.allPositionsWithin)
+            {
+                obstacles.Add(tile);
+            }
+            foreach (Vector2Int tile in SouthWallMargin.allPositionsWithin)
             {
                 obstacles.Add(tile);
             }
 
-            // The first waypoint is the search origin. For an old save in the
-            // margin, walk away from the wall instead of back to the cell centre.
-            return PenglaiWallMargin.Contains(from) ? from + Vector2Int.up : from;
+            // Start a legacy route one cell towards the corridor interior.
+            if (NorthWallMargin.Contains(from))
+                return from + Vector2Int.up;
+            if (SouthWallMargin.Contains(from))
+                return from + Vector2Int.down;
+            return from;
+        }
+
+        // A long running step can land beyond the exit in a single frame.
+        // Check each portal on its own grid, since their origins differ.
+        private bool CrossesSlideExit(Vector3 start, Vector3 end, int layer)
+        {
+            Vector2Int from = GetTilePosition(start, layer);
+            Vector2Int to = GetTilePosition(end, layer);
+
+            // The tile range already overlaps the segment on both grid axes.
+            // Test the remaining separating axis (the segment normal) so even
+            // a short crossing near a portal corner is detected.
+            Vector2 normal = new(end.z - start.z, start.x - end.x);
+            float radius = .5f * NAV_TILE_SIZE.ToUnityDistance() * (Math.Abs(normal.x) + Math.Abs(normal.y));
+            for (int y = Math.Min(from.y, to.y); y <= Math.Max(from.y, to.y); y++)
+            {
+                for (int x = Math.Min(from.x, to.x); x <= Math.Max(from.x, to.x); x++)
+                {
+                    Vector2Int tile = new(x, y);
+                    if (!TryGetTile(tile, layer, out var floor) || !floor.IsWalkable())
+                        continue;
+                    Vector3 center = GetWorldPosition(tile, layer);
+                    Vector2 offset = new(center.x - start.x, center.z - start.z);
+                    if (Math.Abs(Vector2.Dot(offset, normal)) < radius && IsPositionInsidePortalArea(center, layer))
+                        return true;
+                }
+            }
+            return false;
         }
 
         internal bool TryResolvePlayerStep(int layer, Vector3 start, Vector3 end, out Vector3 destination,
             Func<Vector3, bool> hasGround = null, bool playerControlled = false)
         {
             destination = end;
-            if (HasPenglaiUndergroundWall && layer == 0 && playerControlled)
+            // M22/4's two low slide sections occupy layer-one columns 101..173.
+            // A player can walk back onto a slide at its exit, so guard both
+            // directions of a layer change. Keep the portals and underpass open.
+            if (HasWesternIceSlide && playerControlled &&
+                GetTilePosition(layer == 0 ? end : start, 1).x is >= 101 and <= 173 &&
+                (!TryGetTile(end, layer, out var current) || !current.IsWalkable()) &&
+                TryGetTile(end, 1 - layer, out var other) && other.IsWalkable() &&
+                !IsPositionInsidePortalArea(end, 0))
             {
-                // The north edge of row 211 coincides with the wall mesh.
+                // The slide portal is within a long step of the wrong bank.
+                // Enter it only via the matching ground portal.
+                if (!IsPositionInsidePortalArea(start, 0) && !CrossesSlideExit(start, end, 0))
+                    return false;
+                if (layer == 0 && !IsPositionInsidePortalArea(end, 1) && !CrossesSlideExit(start, end, 1))
+                    return false;
+            }
+
+            if (HasWallMargin && layer == 0 && playerControlled)
+            {
                 // Keep one tile of clearance, but let old saves walk back out.
-                if (PenglaiWallMargin.Contains(GetTilePosition(end, layer)) &&
-                    (end.z <= start.z || !PenglaiWallMargin.Contains(GetTilePosition(start, layer))))
+                Vector2Int target = GetTilePosition(end, layer);
+                if ((NorthWallMargin.Contains(target) &&
+                        (end.z <= start.z || !NorthWallMargin.Contains(GetTilePosition(start, layer)))) ||
+                    (SouthWallMargin.Contains(target) &&
+                        (end.z >= start.z || !SouthWallMargin.Contains(GetTilePosition(start, layer)))))
                 {
                     return false;
                 }
@@ -171,8 +250,12 @@ namespace Pal3.Game.Scene
                         if (obstacle.ObjectInfo.Id == 6)
                             obstacles.FlowerCenterRow = GetTilePosition(transform.position, layer).y;
                     }
-                    else if (obstacle.GetGameEntity().GetComponent<UnityEngine.BoxCollider>() is { enabled: true } box)
+                    else
                     {
+                        var box = obstacle.GetGameEntity().GetComponent<UnityEngine.BoxCollider>();
+                        if (box == null || !box.enabled)
+                            continue;
+
                         // In a narrow seam both tile centres can be inside neighbouring boxes.
                         // Allow old saves to move toward the nearest exit without admitting new entries.
                         AddBarrierCells(obstacles.Cells, layer, box.transform, new UnityEngine.Bounds(box.center, box.size),
@@ -310,15 +393,18 @@ namespace Pal3.Game.Scene
 
             cells = new HashSet<Vector2Int>();
 #if PAL3
-            foreach (var special in _monsterBarriers)
+            foreach (var obstacle in _monsterBarriers)
             {
-                if (special.ObjectInfo.LayerIndex != layer || !special.IsActivated ||
-                    special.GetGameEntity().GetComponent<UnityEngine.BoxCollider>() is not { } box)
+                if (obstacle.ObjectInfo.LayerIndex != layer || !obstacle.IsActivated)
+                    continue;
+                var box = obstacle.GetGameEntity().GetComponent<UnityEngine.BoxCollider>();
+                if (box == null)
                     continue;
 
+                bool gate = obstacle is not SceneObjects.SpecialSwitchObject;
                 AddBarrierCells(cells, layer, box.transform, new UnityEngine.Bounds(box.center, box.size),
-                    pad: special.ObjectInfo.Parameters[0] == (int)PlayerActorId.ChangQing ||
-                         special.GraphicsEffectType == GraphicsEffectType.PoisonFog);
+                    pad: gate || obstacle.ObjectInfo.Parameters[0] == (int)PlayerActorId.ChangQing ||
+                         obstacle.GraphicsEffectType == GraphicsEffectType.PoisonFog, sealEdges: gate);
             }
 #endif
             _monsterObstacles.Add(layer, cells);
@@ -332,6 +418,44 @@ namespace Pal3.Game.Scene
 
         internal bool HasDirectMonsterRoute(int layer, Vector3 start, Vector3 end, bool barriersOnly = false) =>
             HasDirectRoute(layer, start, ref end, GetMonsterObstacles(layer), barriersOnly);
+
+        // Adjacent walkable cells can be on opposite sides of a cliff.
+        // Block the lip farther from the leader's elevation, leaving slopes intact.
+        internal void AddFormationCliffs(HashSet<Vector2Int> obstacles, int layer, Vector2Int origin,
+            float range, float maxStep)
+        {
+            if (!TryGetTile(origin, layer, out var start) || !start.IsWalkable())
+                return;
+
+            int radius = (int)MathF.Ceiling(range / NAV_TILE_SIZE.ToUnityDistance());
+            for (int y = origin.y - radius; y <= origin.y + radius; y++)
+            {
+                for (int x = origin.x - radius; x <= origin.x + radius; x++)
+                {
+                    var tile = new Vector2Int(x, y);
+                    if (!TryGetTile(tile, layer, out var floor) || !floor.IsWalkable())
+                        continue;
+
+                    CheckEdge(tile, floor, new Vector2Int(x + 1, y));
+                    CheckEdge(tile, floor, new Vector2Int(x, y + 1));
+                    CheckEdge(tile, floor, new Vector2Int(x + 1, y + 1));
+                    CheckEdge(tile, floor, new Vector2Int(x - 1, y + 1));
+                }
+            }
+
+            void CheckEdge(Vector2Int tile, NavTile floor, Vector2Int next)
+            {
+                if (!TryGetTile(next, layer, out var other) || !other.IsWalkable() ||
+                    MathF.Abs(floor.GameBoxYPosition - other.GameBoxYPosition).ToUnityYPosition() <= maxStep)
+                    return;
+
+                obstacles.Add(MathF.Abs(floor.GameBoxYPosition - start.GameBoxYPosition) >
+                    MathF.Abs(other.GameBoxYPosition - start.GameBoxYPosition) ? tile : next);
+            }
+        }
+
+        internal bool HasDirectTeamRoute(int layer, Vector3 start, Vector3 end, HashSet<Vector2Int> obstacles) =>
+            HasDirectRoute(layer, start, ref end, obstacles, barriersOnly: false);
 
         private bool HasDirectRoute(int layer, Vector3 start, ref Vector3 end, HashSet<Vector2Int> obstacles, bool barriersOnly,
             Func<Vector3, bool> intermediateGround = null, HashSet<Vector2Int> stopTiles = null)

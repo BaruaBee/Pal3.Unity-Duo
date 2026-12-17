@@ -2,6 +2,7 @@
 //  Copyright (c) 2026, Jiaqi (0x7c13) Liu. All rights reserved.
 //  See LICENSE file in the project root for license information.
 // ------------------------------------------------------------------------
+
 namespace Pal3.BattleEditor.Tests
 {
     using System;
@@ -37,7 +38,11 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(command.AbilityId, Is.EqualTo(9001));
             Assert.That(command.Target, Is.EqualTo(group ? null : "new-low"));
             for (int step = 0; step < 10; step++)
+            {
+                Assert.That(second.Session.Actors.Single(actor => actor.Id == "A").CastSlotActive,
+                    Is.False, "Repeating an instant spell must never display a casting portrait.");
                 second.Session.Step();
+            }
             Replay(second);
         }
 
