@@ -27,7 +27,7 @@ if (!$ReuseData) {
  Assert-Result
 }
 if (!$ReuseNative) {
- & "$NdkBin/clang++.exe" --target=aarch64-linux-android26 -std=c++17 -shared -fPIC -O2 -static-libstdc++ '-Wl,-z,max-page-size=16384' -Wall -I "$Build" -I "$PSScriptRoot/../DuoShared" "$PSScriptRoot/bridge.cpp" -o "$Build/libduo.so" -llog -ldl
+ & "$NdkBin/clang++.exe" -no-canonical-prefixes --target=aarch64-linux-android26 -std=c++17 -shared -fPIC -O2 -static-libstdc++ '-Wl,-z,max-page-size=16384' -Wall -I "$Build" -I "$PSScriptRoot/../DuoShared" "$PSScriptRoot/bridge.cpp" -o "$Build/libduo.so" -llog -ldl
  Assert-Result
 }
 Copy-Item "$PSScriptRoot/UnityPlayerActivity.stub" "$Build/UnityPlayerActivity.java" -Force

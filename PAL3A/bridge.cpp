@@ -1,4 +1,4 @@
-// Pinned to Pal3.Unity v0.88 Android arm64. Runs only on the UnityMain looper.
+// Pinned to Pal3.Unity v0.90 Android arm64. Runs only on the UnityMain looper.
 // Use exported IL2CPP reflection APIs. No hooks, instruction patches or object addresses.
 #include <jni.h>
 #include <dlfcn.h>
@@ -179,17 +179,7 @@ static void party(S& out,P game,P progress,P team,int flags,bool combat){
 }
 static unordered_map<S,bool> rewarded;
 static unordered_map<S,int> uses;
-static bool accelerated=false;
-static void tempo(int rate){
-    if(!clockClass||(!accelerated&&rate==1))return;
-    P r=invoke(clockClass,nullptr,"get_timeScale");
-    if(!r||sizeOf(cls(r))!=4)return;
-    float current=*(float*)object_unbox(r);
-    if(current==0.f||(!accelerated&&current!=1.f))return;
-    float target=rate;
-    if(current!=target)invoke(clockClass,nullptr,"set_timeScale",{&target});
-    accelerated=rate!=1;
-}
+#include "BattleTempo.h"
 static void battle(S& out,P bm,P session,int flags){
     P list=field(session,"_actors");Array a(field(list,"_items"));
     for(int i=0;i<min(a.n,val(list,"_size"));i++){
@@ -464,7 +454,8 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
     if(!init())return "W\t等待游戏引擎\n";
     P root=findField(class_get_parent(mainClass),"_instance"),game=nullptr;
     if(root)field_static_get_value(root,&game);
-    if(!game)return "W\t等待主界面\n";
+    if(!game){tempo(nullptr,1);return "W\t等待主界面\n";}
+    if(action==-2){tempo(game,1);return {};}
     P gsm=field(game,"_gameStateManager"),player=field(game,"_playerActorManager");
     P inv=field(game,"_inventoryManager"),progress=field(game,"_playerProgressManager"),team=field(game,"_teamManager");
     P saves=field(game,"_saveManager"),bm=field(game,"_battleManager"),session=call(bm,"get_Session");
@@ -472,6 +463,7 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
     int state=num(call(gsm,"GetCurrentState"),-1);
     bool active=state==1&&scene&&inv&&progress&&team&&num(call(player,"IsPlayerInputEnabled"))&&num(call(player,"IsPlayerActorControlEnabled"))&&!session;
     bool fighting=session&&state==4;
+    tempo(game,fighting?1+min(2,(flags>>20)&3):1);
     S out;
     if(!fighting&&duoMini(out,game,action,id,who,slot)){
         questionKey.clear();
@@ -529,7 +521,6 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
         row(out,"L",str(field(loc,"CityName")));
     }
     if(progress)travel(game,progress,flags,active);
-    tempo(fighting?1+min(2,(flags>>20)&3):1);
     if(fighting)battle(out,bm,session,flags);
     else{rewarded.clear();uses.clear();}
     if(state==1&&scene&&page==0)mapData(out,game,scene,player,flags,previousState!=1||action==-1);

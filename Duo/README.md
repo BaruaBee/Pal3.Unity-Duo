@@ -1,8 +1,8 @@
-# 仙剑三 · 双屏 / RP Duo Lite Plus 测试版 11
+# 仙剑三 · 双屏 / RP Duo Lite Plus 测试版 12
 
-[双屏打包工具 v1.2 Beta](https://github.com/BaruaBee/Pal3.Unity-Duo/releases/tag/duo-builder-v1.2-beta) 可自动识别 Steam 和方块单机版目录。正传已建立 Steam 和方块单机版两套哈希清单。[玩家使用说明](../Tools/DuoBuilder/使用说明.txt)包含离线打包和旧签名复用步骤。下文为源码构建说明。
+双屏打包工具 v1.3 Beta 可自动识别 Steam 和方块单机版目录。正传已建立 Steam 和方块单机版两套哈希清单。[玩家使用说明](../Tools/DuoBuilder/使用说明.txt)包含离线打包和旧签名复用步骤。下文为源码构建说明。
 
-基于 [Pal3.Unity v0.88](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.88) 的 Android ARM64 本地适配。独立应用 ID 为 `org.rpduo.pal3x`。上层 Unity 工程同步了显示文案修改。双屏功能通过本目录的构建入口打包。
+基于 [Pal3.Unity v0.90](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.90) 的 Android ARM64 本地适配。独立应用 ID 为 `org.rpduo.pal3x`。上层 Unity 工程同步了显示文案修改。双屏功能通过本目录的构建入口打包。
 
 古董鉴定、打苍蝇、冰风谷滑雪和行船支持下屏操作。滑雪全程使用独立雪道图。探索地图可[切换固定朝向或跟随镜头](../README.md#探索地图朝向)。详见[小游戏下屏操作](../README.md#小游戏下屏操作)。构建时保留同级的 `DuoShared/`。修改 `MiniPanel.h` 后请重新编译原生库。
 
@@ -22,7 +22,7 @@ cd Pal3Duo
 ## 准备文件
 
 1. 获取本 fork 的 `rp-duo` 分支，保留完整目录。下面的命令从项目根目录执行。请使用 Windows 和 PowerShell 7.6，安装 Python 3.9 以上版本、JDK 21、Android 平台 36、Build Tools 36.0.0 与 NDK r27d。将 `JAVA_HOME` 和 `ANDROID_HOME` 指向相应安装目录。
-2. 从 [上游 v0.88 发布页](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.88) 取得 `PAL3_v0.88_Android.zip`，解压出 `PAL3_v0.88_Android.apk`。请选择本篇，勿用 PAL3A 或其他版本。播放器 APK 的 SHA-256 应为 `c194e3613570ef963ff069b0a4c212b024831b1cf1c7cf991b4d08d5d4597b67`。
+2. 从 [上游 v0.90 发布页](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.90) 取得 `PAL3_v0.90_Android.zip`，解压出 `PAL3_v0.90_Android.apk`。请选择本篇，勿用 PAL3A 或其他版本。播放器 APK 的 SHA-256 应为 `61817b56869b69831f784fd48f60dc50f6dfaea844ef9707f7824035fd744415`。
 3. 在本机准备已安装的 Steam 版或方块单机版《仙剑奇侠传三》，目录下应有 `basedata`、`scene`、`movie`、`music` 和 `snd`。原始游戏目录只读，构建目录和 APK 输出都请放在仓库及游戏目录之外。预留至少 10 GB 临时空间。
 
 ## 本地构建
@@ -31,9 +31,9 @@ cd Pal3Duo
 
 ```powershell
 $game = 'E:/Games/PAL3'
-$player = 'E:/LocalBuild/PAL3_v0.88_Android.apk'
+$player = 'E:/LocalBuild/PAL3_v0.90_Android.apk'
 $build = 'E:/LocalBuild/duo'
-$apk = 'E:/LocalBuild/PAL3-Duo-v11-arm64.apk'
+$apk = 'E:/LocalBuild/PAL3-Duo-v12-arm64.apk'
 $sdk = $env:ANDROID_HOME
 
 ./Duo/Build.ps1 `
@@ -57,7 +57,7 @@ python ./Duo/verify.py $apk $game
 - 在「更多 → 探索辅助」分别设置主线、支线、对话好感和下屏作答。轻触一行立即提交，滑出再松开可取消。点「等到超时」锁定下屏回应，再点可解除锁定。计时照常进行，手柄和上屏仍能作答。未识别时请通过上屏或手柄选择。
 - 长按下屏底栏约一秒保存当前下屏截图。图片位于应用外部文件目录的 `DuoScreens` 中。
 
-测试版 11 的版本号为 0.88.11，versionCode 为 88011。播放器、应用版本或原版数据变化后应重新生成 base.apk。修改原生代码或支线规则后应重新编译 libduo.so。默认完整构建即可，复用时请留意这两项限制。
+测试版 12 的版本号为 0.90.12，versionCode 为 90012。播放器、应用版本或原版数据变化后应重新生成 base.apk。修改原生代码或支线规则后应重新编译 libduo.so。默认完整构建即可，复用时请留意这两项限制。
 
 ## 设计
 
@@ -72,7 +72,7 @@ python ./Duo/verify.py $apk $game
 - 下屏触摸请求携带本次对话编号、选项下标和选项数量。在 UnityMain 线程重新检查对话标识，普通选择只触发当前按钮的原生监听器。由游戏执行 CanCommitSelection、恢复状态并解开脚本等待。限时回应使用当前对话的跳过请求，若仍在打字则在同一次限时回应内继续确认。等到超时仅锁定下屏回应，计时和手柄继续由游戏处理。失配时不提交。
 - guide.tsv 每行依次为地区编号列表、节名、四条短提示。按地区筛选，不推断任务状态。当前章节存入应用的 SharedPreferences。参考资料见下文。
 - Panel.java 负责副屏触控、分类、缩放、标记与战斗状态。地图使用当前导航层的可通行网格，原始精细地图和物品模型留在主屏。
-- bridge.cpp 在 UnityMain 消息循环中通过 IL2CPP 导出接口读取和调用本应用的托管对象，按游戏状态限制操作。界面线程不持有引擎对象。与 v0.88 的类名和字段绑定，升级引擎后需重新检查。
+- bridge.cpp 在 UnityMain 消息循环中通过 IL2CPP 导出接口读取和调用本应用的托管对象，按游戏状态限制操作。界面线程不持有引擎对象。与 v0.90 的类名和字段绑定，升级引擎后需重新检查。
 - pack.py 固定校验上游 APK 的 SHA-256，保留 Unity 运行库与原始 DEX，添加本工程的启动页、副屏和原生模块。UnityPlayerActivity.stub 仅编译期使用。新应用由本地生成的独立证书签名。
 
 ## 攻略资料

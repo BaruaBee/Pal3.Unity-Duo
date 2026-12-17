@@ -12,7 +12,7 @@ import android.net.Uri;
 import java.io.*;
 
 public final class Start extends Activity {
-    static final String VERSION="11";
+    static final String VERSION="12";
     Typeface kai;
     private TextView note, enter, permission;
     private boolean ready;
@@ -53,7 +53,7 @@ public final class Start extends Activity {
         enter.setBackground(new android.graphics.drawable.BitmapDrawable(getResources(),Panel.read(this,434)));
         enter.setPadding(24,12,24,12);
         enter.setOnClickListener(v->{if(ready){startActivity(new Intent(this,Game.class));finish();}});
-        row(box,"Pal3.Unity v0.88 · 柒才    /    RP Duo Lite Plus    ·    测试版 "+VERSION,12,0xffa1bcb3);
+        row(box,"Pal3.Unity v0.90 · 柒才    /    RP Duo Lite Plus    ·    测试版 "+VERSION,12,0xffa1bcb3);
         row(box,Imprint.NOTICE,15,0xffffdea1).setPadding(24,3,24,2);
         row(box,Imprint.ADDRESS,13,0xffb7ddd2).setPadding(24,2,24,8);
         new Thread(()->{

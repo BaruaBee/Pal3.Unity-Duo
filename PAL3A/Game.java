@@ -21,6 +21,7 @@ public final class Game extends com.unity3d.player.UnityPlayerActivity implement
     volatile int generation,request,flags;
     Panel panel;Presentation dialog;WindowManager windows;int display=-1;
     boolean foreground;
+    Handler gameThread;
     protected void onResume(){
         super.onResume();foreground=true;
         getSystemService(DisplayManager.class).registerDisplayListener(this,ui);
@@ -37,6 +38,10 @@ public final class Game extends com.unity3d.player.UnityPlayerActivity implement
     void unmount(){
         if(panel!=null)panel.mini.leave();
         generation++;pending.set(null);flags=0;request=0;
+        if(gameThread!=null){
+            gameThread.post(()->tick(0,0,-2,0,0,0));
+            gameThread=null;
+        }
         try{if(windows!=null&&panel!=null)windows.removeViewImmediate(panel);}catch(Exception ignored){}
         try{if(dialog!=null)dialog.dismiss();}catch(Exception ignored){}
         panel=null;dialog=null;windows=null;display=-1;
@@ -70,6 +75,7 @@ public final class Game extends com.unity3d.player.UnityPlayerActivity implement
             Handler h=(Handler)member(thread,"c");
             if(h==null||h.getLooper().getThread()!=thread)throw new IllegalStateException();
             Handler unity=new Handler(h.getLooper());
+            gameThread=unity;
             unity.postDelayed(new Runnable(){
                 public void run(){
                     if(gen!=generation)return;

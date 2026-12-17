@@ -19,7 +19,7 @@ with zipfile.ZipFile(apk) as z:
     for name in classes:assert ('Lduo/'+name+';').encode() in dex
     assert '双屏项目免费开源，请勿付费购买'.encode() in dex
     assert b'github.com/BaruaBee/Pal3.Unity-Duo' in dex and b'BaruaBee' in dex
-    assert '0.88.7'.encode('utf-16le') in z.read('AndroidManifest.xml')
+    assert '0.90.8'.encode('utf-16le') in z.read('AndroidManifest.xml')
     art=Path(__file__).with_name('Art.ps1').read_text(encoding='utf8')
     ids=re.search(r'\$ids=.*?@\(([0-9,]+)\)',art).group(1).split(',')
     for idx in ids:
@@ -62,6 +62,11 @@ with zipfile.ZipFile(apk) as z:
     own=z.read('lib/arm64-v8a/libduo.so')
     assert b'minitest' not in dex and b'MiniTest' not in own
     assert b'Java_duo_Game_tick' in own
+    metadata=z.read(METADATA)
+    for symbol in ('_gameSettings','get_GameSpeed','get_timeScale','set_timeScale','_battleManager',
+                   '_selectionButtons','CanCommitSelection','_selectionOwner','_cameraTransform','_miniGameHost','_saveManager'):
+        assert symbol.encode()+b'\0' in metadata and symbol.encode()+b'\0' in own,symbol
+    assert '跟随全局'.encode() in dex
     assert all(key in own for key in [b'_pageText',b'FormationRules',b'CanCoAttack',b'GetSkills',
         b'_nativeTradeScrollContext', b'ActorEnablePlayerControlCommand', b'CorpsePercent'])
     assert b'marks:' in dex and b'dialogueHistory' in dex

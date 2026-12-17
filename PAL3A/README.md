@@ -1,10 +1,10 @@
-# 仙剑三外传 · 问情篇 · 双屏 / RP Duo Lite Plus 测试版 07
+# 仙剑三外传 · 问情篇 · 双屏 / RP Duo Lite Plus 测试版 08
 
-[双屏打包工具 v1.2 Beta](https://github.com/BaruaBee/Pal3.Unity-Duo/releases/tag/duo-builder-v1.2-beta) 可自动识别 Steam 和方块单机版目录。**方块版《问情篇》尚未实测。** 目前仅用模拟数据验证了兼容模式的打包流程，尚未用方块发行的原版文件验证。
+双屏打包工具 v1.3 Beta 可自动识别 Steam 和方块单机版目录。**方块版《问情篇》尚未实测。** 方块版兼容模式仍需原版目录验证。
 
 [玩家使用说明](../Tools/DuoBuilder/使用说明.txt)包含离线打包和旧签名复用步骤。下文为源码构建说明。
 
-基于 [Pal3.Unity v0.88](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.88) 的 Android ARM64 本地适配。独立应用 ID 为 `org.rpduo.pal3ax`。上层 Unity 工程同步了显示文案修改。双屏功能通过本目录的构建入口打包。
+基于 [Pal3.Unity v0.90](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.90) 的 Android ARM64 本地适配。独立应用 ID 为 `org.rpduo.pal3ax`。上层 Unity 工程同步了显示文案修改。双屏功能通过本目录的构建入口打包。
 
 永安当捉鬼使用独立布防图，支持地图选点、布置机关、拆除退款和使用道具。剧情表情回应仍使用原有的选项页。探索地图可[切换固定朝向或跟随镜头](../README.md#探索地图朝向)。详见[小游戏下屏操作](../README.md#小游戏下屏操作)。构建时保留同级的 `DuoShared/`。修改 `MiniPanel.h` 后请重新编译原生库。
 
@@ -26,8 +26,10 @@ cd Pal3Duo
 ## 准备文件
 
 1. 使用本工程的 `rp-duo` 分支，保留完整目录。下面的命令从项目根目录执行。请使用 Windows 和 PowerShell 7.6，安装 Python 3.9 以上版本、JDK 21、Android 平台 36、Build Tools 36.0.0 与 NDK r27d。将 `JAVA_HOME` 和 `ANDROID_HOME` 指向相应安装目录。
-2. 从 [上游 v0.88 发布页](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.88) 取得 `PAL3A_v0.88_Android.zip`，解压出 `PAL3A_v0.88_Android.apk`。请选问情篇，播放器与本篇不通用。播放器 APK 的 SHA-256 应为 `37afb18537b7ef452bf9e126190e0c1349248c99c7ec82d16a65595797a92992`。
+2. 从 [上游 v0.90 发布页](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.90) 取得 `PAL3A_v0.90_Android.zip`，解压出 `PAL3A_v0.90_Android.apk`。请选问情篇，播放器与本篇不通用。播放器 APK 的 SHA-256 应为 `59dc9373cd0477aac5d12ea7466f8316a38c02cb990328e1ff2750846f84af3c`。
 3. 在本机准备已安装的 Steam 版《仙剑奇侠传三外传·问情篇》，目录下应有 `basedata`、`scene`、`movie`、`music` 和 `snd`。原始游戏目录只读，构建目录和 APK 输出都请放在仓库及游戏目录之外。预留至少 10 GB 临时空间。
+
+**升级提示**　v0.90 支持读取旧存档。含任务图片的新存档使用 v3 格式，请在升级前单独备份旧档，回退时使用备份。
 
 ## 本地构建
 
@@ -35,9 +37,9 @@ cd Pal3Duo
 
 ```powershell
 $game = 'E:/Games/PAL3A'
-$player = 'E:/LocalBuild/PAL3A_v0.88_Android.apk'
+$player = 'E:/LocalBuild/PAL3A_v0.90_Android.apk'
 $build = 'E:/LocalBuild/duo-pal3a'
-$apk = 'E:/LocalBuild/PAL3A-Duo-v07-arm64.apk'
+$apk = 'E:/LocalBuild/PAL3A-Duo-v08-arm64.apk'
 $sdk = $env:ANDROID_HOME
 
 ./PAL3A/Build.ps1 `
@@ -94,7 +96,7 @@ python ./PAL3A/verify.py $apk $game
 
 ## 适配说明
 
-- 基于上游 PAL3A v0.88。应用版本名 0.88.7，versionCode 88007。构建目录需和本篇分开。更换播放器或游戏数据后完整构建，更新支线或表情规则后重新编译原生库。
+- 基于上游 PAL3A v0.90。应用版本名 0.90.8，versionCode 90008。构建目录需和本篇分开。更换播放器或游戏数据后完整构建，更新支线或表情规则后重新编译原生库。
 - Art.ps1 与 Atlas.cs 读取本机 UIArtist.plug、TGA 图集以及 7 张表情。pack.py 只收录指定目录的 CPK、snd 下的 WAV 和运行资源，不读 PC 存档。场景和声音等文件压缩存放，首次解包按 SHA-256 校验。
 - events.py 和 choices.py 解析 scene/sce.cpk 的 1,928 段脚本。主线收录 103 个脚本的 110 条阶段检查。支线收录 53 条判定，考虑队伍、物品、金钱和阶段。场景文件中有 83 个主线脚本、52 个支线脚本可找到直接引用。引用可能是未激活实体，脚本也会动态改绑，数字不代表任务总数。
 - 普通选项采用指令 65，表情采用 185。构建时按脚本、指令位置和左右顺序索引，分别按 0 起始和 1 起始跟踪分支。只展示直接好感增量，不推断后续任务奖励。自动剧情、从地图上先唤醒哪位同伴等没有点击框的情况，参见攻略。

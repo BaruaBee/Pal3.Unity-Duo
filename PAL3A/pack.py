@@ -2,7 +2,7 @@
 from pathlib import Path
 import hashlib,struct,sys,zipfile,shutil
 from struct import pack,unpack_from
-BASE='37afb18537b7ef452bf9e126190e0c1349248c99c7ec82d16a65595797a92992'
+BASE='59dc9373cd0477aac5d12ea7466f8316a38c02cb990328e1ff2750846f84af3c'
 PKG='org.rpduo.pal3ax'
 def u(b,i):return unpack_from('<I',b,i)[0]
 def manifest(b):
@@ -18,7 +18,7 @@ def manifest(b):
     names[names.index('com.Jackil.PAL3A')]=PKG
     names[names.index('com.unity3d.player.UnityPlayerActivity')]='duo.Game'
     names.extend(['duo.Start','android.permission.SYSTEM_ALERT_WINDOW','问情篇 · 双屏'])
-    names.append('0.88.7')
+    names.append('0.90.8')
     offsets=bytearray(); data=bytearray()
     for s in names:
         offsets+=pack('<I',len(data))
@@ -44,7 +44,7 @@ def manifest(b):
     for i,(kind,name,x) in enumerate(chunks):
         if kind==258 and name=='manifest':
             change(x,'versionName',n+3)
-            struct.pack_into('<I',x,attr(x,'versionCode')+16,88007)
+            struct.pack_into('<I',x,attr(x,'versionCode')+16,90008)
         if kind==258 and name=='application':change(x,'label',n+2)
         if i==start:
             launch=x.copy();change(launch,'name',n)
@@ -74,7 +74,11 @@ def display_text(data):
     """Match the Duo C# text changes in the precompiled Android player."""
     table, start, lines = literal_table(data)
     channel = 'Q群：252315306 柒才@B站'.encode()
+    notice = ('复刻版实现是免费提供给大家学习使用的，如果你是花钱得到的请帮我问候一下卖给你的奸商的家人们，'
+              '游戏最新的进度和通知请在B站关注UP主<color=#F1D49A>“柒才”</color>获取第一手信息。'
+              '或者加入复刻版<nobr>QQ交流群：<color=#F1D49A>252315306</color>。</nobr>').encode()
     edits = [
+        (notice, '双屏项目免费开源，请勿付费购买。'.encode()),
         (' · '.encode()+channel, b''),
         ('(复刻版) '.encode()+channel, '(复刻版)'.encode()),
         (r'也欢迎加入Q群与作者联系或下载最新版：\i252315306\r，您也可以在B站关注Up主\i@柒才\r获取最新开发信息！'.encode(), b''),
@@ -99,6 +103,9 @@ def display_text(data):
 
 def check_display_text(data):
     _, _, lines = literal_table(data)
+    if not any('用户须知'.encode() in line and b'github.com/0x7c13/Pal3.Unity' in line
+               and '双屏项目免费开源'.encode() in line for line in lines):
+        raise ValueError('Missing project notice or upstream credit')
     if any(b'252315306' in line or 'B站'.encode() in line for line in lines):
         raise ValueError('Stale player text. Rebuild without -ReuseData.')
     if ' · {0:0} fps · {1:0}×{2:0}'.encode() not in lines:
@@ -139,7 +146,7 @@ if __name__=='__main__':
     else:
         with zipfile.ZipFile(build/'base.apk') as base:
             check_display_text(base.read(METADATA))
-            if '0.88.7'.encode('utf-16le') not in base.read('AndroidManifest.xml'):
+            if '0.90.8'.encode('utf-16le') not in base.read('AndroidManifest.xml'):
                 raise ValueError('Stale version. Rebuild without -ReuseData.')
         shutil.copyfile(build/'base.apk',build/'raw.apk')
         with zipfile.ZipFile(build/'raw.apk','a',allowZip64=False) as z:

@@ -619,13 +619,13 @@ final class Panel extends View {
                 label(c,new String[]{"经验奖励","金钱奖励","战斗速度"}[j],30,126+j*88,24,INK,false);
                 for(int k=0;k<n;k++){
                     final int v=k;
-                    button(c,(j==2?k+1:new int[]{1,2,5,10}[k])+"×",185+k*150,90+j*88,140,70,((flags>>shift)&3)==k,
+                    button(c,j==2&&k==0?"跟随全局":(j==2?k+1:new int[]{1,2,5,10}[k])+"×",185+k*150,90+j*88,140,70,((flags>>shift)&3)==k,
                         ()->{flags=(flags&~(3<<shift))|(v<<shift);game.flags=flags;});
                 }
             }
             toggle(c,6,"仙术熟练度 5×",(flags&0x400000)!=0,()->flag(0x400000));
             button(c,"恢复默认倍率",404,333,377,72,false,()->{flags&=0xffff;game.flags=flags;});
-            label(c,"从下场战斗起生效。经验增益可与奖励倍率叠加。",400,462,22,QUIET,true);
+            label(c,"战斗速度不叠加，战斗结束后恢复全局速度。",400,462,22,QUIET,true);
         }else if(menu==5){
             label(c,"好感度",24,36,28,GOLD,false);
             label(c,favorText(),400,235,25,JADE,true);
