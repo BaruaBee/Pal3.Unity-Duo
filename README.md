@@ -2,15 +2,15 @@
 
 上屏用手柄探索和战斗，下屏查看地图、整理行囊。遇到剧情选择时，轻触下屏就能作答。《问情篇》还支持表情回应和好感预览。
 
-**Windows 双屏打包工具 v1.3 Beta · 本地测试版** · [使用说明](Tools/DuoBuilder/使用说明.txt) · [已发布版本](https://github.com/BaruaBee/Pal3.Unity-Duo/releases)
+**[下载 Windows 双屏打包工具 v1.3 Beta（64 位，约 27.5 MB）](https://github.com/BaruaBee/Pal3.Unity-Duo/releases/download/duo-builder-v1.3-beta/Pal3DuoBuilder-v1.3-beta-win64.zip)** · [发布说明与 SHA-256](https://github.com/BaruaBee/Pal3.Unity-Duo/releases/tag/duo-builder-v1.3-beta) · [使用说明](Tools/DuoBuilder/使用说明.txt)
 
-两作已同步 [Pal3.Unity v0.90](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.90)。使用 v1.3 Beta 时请下载对应作品的 v0.90 Android 播放器，旧版工具和旧播放器不能混用。
+**方块版《问情篇》尚未实测。** 工具保留兼容模式，仍需用方块版原始安装目录验证。Steam 两作和方块版正传已用原版文件打包测试。
+
+两作已同步 [Pal3.Unity v0.90](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.90)。打包工具首次使用时会自动下载对应作品的 v0.90 播放器。离线打包也请选择同一版本。
 
 **升级前请备份存档和签名。** 《问情篇》可读取旧档，含任务图片的新存档会采用 v3 格式，回退旧版本时请使用升级前保留的副本。[上游存档说明](https://github.com/0x7c13/Pal3.Unity/pull/168)
 
 下屏「更多 → 逆天改命 → 倍率设置」的战斗速度默认跟随上游全局速度。选择 2× 或 3× 时，战斗使用指定速度，不与全局速度相乘。退出战斗后恢复全局设置。
-
-**方块版《问情篇》尚未实测。** v1.2 的兼容模式曾用模拟数据验证打包流程。本版仍需方块发行的原版文件验证。
 
 | 作品 | Steam 版 | 方块单机版 |
 | --- | --- | --- |
