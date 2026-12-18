@@ -27,7 +27,10 @@ def release(work,output):
         raise ValueError('Unexpected staged runtime')
     files={}
     def include(p,name):
-        if p.is_symlink() or p.suffix.lower() in BAD or p.name.lower() in FORBIDDEN or p.stat().st_size>32*1024**2:
+        # Some Python ssl builds load an extra CA rejection list from the same
+        # directory as ssl.py when frozen. It is public certificate data, not a key.
+        if (p.is_symlink() or (p.suffix.lower() in BAD and p.name != 'codex-rejected-cas.pem')
+                or p.name.lower() in FORBIDDEN or p.stat().st_size>32*1024**2):
             raise ValueError(p)
         if name in files or '..' in Path(name).parts:
             raise ValueError(name)

@@ -52,6 +52,7 @@ final class Panel extends View {
     Runnable confirm;
     long until;
     boolean combat,automatic,canAct,dragging,pinching;
+    boolean mazeSaving,exploreHelp;
     int state=-1,money,selected=0,actor=0,slot=-1,category=0,offset=0,menu=0,flags,prefsBits;
     int mw,mh,x,y,yaw,layer;
     float scale,ox,oy,zoom=1,dx,dy,rx,ry,downX,downY,unit,cx,cy;
@@ -147,6 +148,7 @@ final class Panel extends View {
                 case "W":waiting=r[1];state=-1;canAct=false;combat=false;break;
                 case "R":alert(r[1]);break;
                 case "S":state=i(r,1);money=i(r,2);canAct=i(r,3)>0;combat=i(r,4)>0;break;
+                case "Y":mazeSaving=i(r,1)>0;break;
                 case "L":area=r[1].toLowerCase(Locale.ROOT);break;
                 case "M":
                     mapped=true;
@@ -592,14 +594,26 @@ final class Panel extends View {
             label(c,"探索辅助",24,36,28,GOLD,false);
             String[] t={"主线触发点","支线触发点","对话好感提示","放大后跟随","行走足迹","下屏对话选择"};
             for(int j=0;j<t.length;j++){final int bit=new int[]{1,2,4,16,8,32}[j];
-                toggle(c,j,t[j],(prefsBits&bit)!=0,()->{
+                boolean on=(prefsBits&bit)!=0;
+                button(c,t[j]+(on?"   开":"   关"),16+j%3*258,78+j/3*78,250,70,on,()->{
                     prefsBits^=bit;prefs.edit().putInt("storyView4",prefsBits&31).putBoolean("touchChoices",touchChoices()).apply();
                 });
             }
-            button(c,"清除本层足迹",16,333,377,72,false,trail::clear);
-            button(c,cameraUp?"地图 · 跟随镜头":"地图 · 固定朝向",407,333,377,72,cameraUp,this::changeMapDirection);
-            label(c,"关闭好感提示后，仍可轻触下屏选项。",400,437,23,INK,true);
-            label(c,"上屏与手柄操作始终可用。",400,479,22,QUIET,true);
+            button(c,"迷宫随时存档   "+(mazeSaving?"开":"关"),16,234,377,70,mazeSaving,()->cmd(13,mazeSaving?0:1,0,0));
+            button(c,"检查并脱困",407,234,377,70,false,()->cmd(14,0,0,0));
+            button(c,"清除本层足迹",16,312,377,70,false,trail::clear);
+            button(c,cameraUp?"地图 · 跟随镜头":"地图 · 固定朝向",407,312,377,70,cameraUp,this::changeMapDirection);
+            button(c,exploreHelp?"收起说明":"展开说明",16,394,210,58,exploreHelp,()->{exploreHelp=!exploreHelp;});
+            if(exploreHelp){
+                label(c,"关闭好感提示后，仍可轻触下屏选项。",250,397,19,INK,false);
+                label(c,"迷宫随时存档：开启后可在迷宫自由行动时手动存档。",250,423,19,INK,false);
+                label(c,"检查并脱困：仅在角色被困时移至附近可通行位置。",250,449,19,INK,false);
+                label(c,"上屏与手柄始终可用；所有开关可随时调整。",250,475,19,QUIET,false);
+                label(c,"脱困与迷宫存档均由游戏自身规则判定。",250,501,19,QUIET,false);
+            }else{
+                label(c,"开关即时生效，上屏与手柄始终可用",515,409,21,QUIET,true);
+                label(c,"脱困与迷宫存档均由游戏自身规则判定",515,441,20,QUIET,true);
+            }
         }else if(menu==2){
             label(c,"逆天改命",24,36,26,GOLD,false);
             button(c,"增添物品",208,8,200,58,false,()->{category=offset=0;page(4);});

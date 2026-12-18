@@ -1,4 +1,4 @@
-// UnityMain only. The user setting owns global speed in v0.90.
+// UnityMain only. The user setting owns global speed in v0.91.
 // Battle 1x follows it, 2x and 3x are absolute temporary overrides.
 static void tempo(P game,int rate){
     static float applied=0.f;

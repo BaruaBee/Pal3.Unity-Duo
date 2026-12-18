@@ -18,9 +18,9 @@ from resources import FILTERS, identify, CUBE, COMPAT, encode
 
 ROOT = Path(getattr(sys,'_MEIPASS',Path(sys.modules['sealed'].__file__).parent))/'runtime'
 HOME = Path(os.environ.get('LOCALAPPDATA',Path.home()))/'Pal3DuoBuilder'
-VERSIONS = {'PAL3':'12','PAL3A':'08'}
-UPSTREAM = 'https://github.com/0x7c13/Pal3.Unity/releases/download/v0.90/'
-RELEASE = 'https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.90'
+VERSIONS = {'PAL3':'13','PAL3A':'09'}
+UPSTREAM = 'https://github.com/0x7c13/Pal3.Unity/releases/download/v0.91/'
+RELEASE = 'https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.91'
 
 
 class Cancelled(Exception):
@@ -53,7 +53,7 @@ def runtime(edition,check):
     return sys.modules['pack'],sys.modules['events'],sys.modules['choices']
 
 def player_file(edition,manual,expected,work,progress,check):
-    stem=edition+'_v0.90_Android'
+    stem=edition+'_v0.91_Android'
     cache=HOME/'player'/(stem+'.apk')
     if not manual and cache.is_file() and hash_file(cache,check)==expected:
         return cache
@@ -69,7 +69,7 @@ def player_file(edition,manual,expected,work,progress,check):
         src=work/'download.zip'
         url=UPSTREAM+stem+'.zip'
         try:
-            req=urllib.request.Request(url,headers={'User-Agent':'Pal3DuoBuilder/1.3'})
+            req=urllib.request.Request(url,headers={'User-Agent':'Pal3DuoBuilder/1.4'})
             with urllib.request.urlopen(req,timeout=30) as response,src.open('xb') as out:
                 if not response.url.startswith('https://'):
                     raise ValueError('下载地址异常')
@@ -241,7 +241,7 @@ def build(edition,game,output,player,keys,progress,check):
     filename=f'{edition}-Duo-Lite-Plus-v{VERSIONS[edition]}{suffix}-arm64'
     with tempfile.TemporaryDirectory(prefix='.duo-',dir=dest) as temp:
         work=Path(temp)
-        progress(18,'检查播放器','Pal3.Unity  v0.90')
+        progress(18,'检查播放器','Pal3.Unity  v0.91')
         apk=player_file(edition,player,tools.BASE,work,progress,check)
         check()
         progress(29,'生成下屏资源','菜单图块、剧情触发点和好感选项')

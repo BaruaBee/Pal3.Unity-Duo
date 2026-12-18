@@ -1,4 +1,4 @@
-// Pinned to Pal3.Unity v0.90 Android arm64. Runs only on the UnityMain looper.
+// Pinned to Pal3.Unity v0.91 Android arm64. Runs only on the UnityMain looper.
 // Use exported IL2CPP reflection APIs. No hooks, instruction patches or object addresses.
 #include <jni.h>
 #include <dlfcn.h>
@@ -126,12 +126,42 @@ template<class... T> static void row(S& out,S name,T... args){
     out+=name;((out+="\t"+as(args)),...);out+='\n';
 }
 static int save(P saves){
-    if(!num(call(saves,"CanSave")))return 0;
+    if(!num(call(saves,"CanSave")))return -1;
     for(int i=99;i>=1;i--){
         if(i==98)continue; // PAL3A reserves this slot for completion saves.
         P exists=one(saves,"SaveSlotExists",i);
-        if(exists&&!num(exists))return num(one(saves,"SaveGameStateToSlot",i))?i:0;
-    }return 0;
+        if(exists&&!num(exists))return num(one(saves,"SaveGameStateToSlot",i))?i:-3;
+    }return -2;
+}
+static S saveFailure(P game,int code){
+    if(code==-2)return "没有空白的存档槽";
+    if(code==-3)return "写入存档失败";
+    P settings=field(game,"_gameSettings");
+    P scene=call(field(game,"_sceneManager"),"GetCurrentScene");
+    P info=scene?call(scene,"GetSceneInfo"):nullptr;
+    if(info&&val(info,"SceneType",-1)==2&&!(settings&&num(call(settings,"get_AllowMazeSaving"))))
+        return "迷宫内未开启迷宫随时存档";
+    return "当前位置或状态无法存档";
+}
+static int settingBool(P settings,const char* getter){
+    if(!settings)return 0;
+    P v=call(settings,getter);
+    return v&&num(v)?1:0;
+}
+static bool setMazeSaving(P settings,int wanted){
+    if(!settings)return false;
+    P method=class_get_method_from_name(cls(settings),"TrySaveGlobalSettings",4);
+    if(!method)return false;
+    bool combat=settingBool(settings,"get_IsTurnBasedCombatEnabled")!=0;
+    P sv=call(settings,"get_GameSpeed");
+    if(!sv||sizeOf(cls(sv))!=4)return false;
+    float speed=*static_cast<float*>(object_unbox(sv));
+    bool allow=wanted!=0;
+    P error=nullptr,invokeError=nullptr;
+    P args[4]={&combat,&speed,&allow,&error};
+    P result=runtime_invoke(method,settings,args,&invokeError);
+    if(invokeError||error||!result||!num(result))return false;
+    return settingBool(settings,"get_AllowMazeSaving")==(wanted?1:0);
 }
 static bool use(P progress,int item,int who){
     if(!progress||!roleType)return false;
@@ -459,6 +489,7 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
     P gsm=field(game,"_gameStateManager"),player=field(game,"_playerActorManager");
     P inv=field(game,"_inventoryManager"),progress=field(game,"_playerProgressManager"),team=field(game,"_teamManager");
     P saves=field(game,"_saveManager"),bm=field(game,"_battleManager"),session=call(bm,"get_Session");
+    P settings=field(game,"_gameSettings");
     P scene=call(field(game,"_sceneManager"),"GetCurrentScene");
     int state=num(call(gsm,"GetCurrentState"),-1);
     bool active=state==1&&scene&&inv&&progress&&team&&num(call(player,"IsPlayerInputEnabled"))&&num(call(player,"IsPlayerActorControlEnabled"))&&!session;
@@ -473,7 +504,21 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
     if(action==12)action=0;
     if(action==11)action=0; // A closed screen must not receive stale input.
     if(action==7&&fighting){bool on=id!=0;call(bm,"SetAutomaticBattle",{&on});}
-    else if(action>0&&action!=9){
+    else if(action==13){
+        bool ok=setMazeSaving(settings,id);
+        row(out,"R",S(ok?(id?"已开启迷宫随时存档":"已关闭迷宫随时存档"):"无法修改迷宫随时存档，请稍后再试"));
+    }else if(action==14){
+        P pm=field(game,"_playerGamePlayManager"),movement=pm?field(pm,"_playerActorMovementController"):nullptr;
+        P script=field(game,"_scriptManager"),sm=field(game,"_sceneManager");
+        bool ok=active&&movement&&scene&&script&&sm
+            &&!num(call(sm,"get_IsLoadingScene"))
+            &&!num(call(sm,"get_IsOverworldSuspendedForBattle"))
+            &&!num(call(saves,"get_IsRestoring"))
+            &&num(call(script,"GetNumberOfRunningScripts"))==0;
+        S result=ok?str(call(movement,"RecoverStuckPlayer",{scene})):"请在可自由行动时使用脱困。";
+        if(ok&&result.empty())result="未能检查脱困状态，请稍后再试";
+        row(out,"R",result);
+    }else if(action>0&&action!=9){
         S result="当前不可操作";
         if(active){
             bool member=who>=0&&who<=4&&num(one(team,"IsActorInTeam",who));
@@ -487,7 +532,7 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
                 result=num(call(progress,"TryEquip",{&who,&slot,&id}))?"已更换装备":"无法装备";
             if(action>=3&&action<=5){
                 int saved=save(saves);
-                if(!saved)result="无法写入空白存档，操作已取消";
+                if(saved<=0)result=saveFailure(game,saved)+"，操作已取消";
                 else{
                     result="已存入第 "+to_string(saved)+" 槽";
                     if(action==4){
@@ -506,7 +551,7 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
                 int qty=3;
                 if(items.count(id)&&items[id].type!=6){
                     int saved=save(saves);
-                    result=!saved?"无法写入空白存档，操作已取消":
+                    result=saved<=0?saveFailure(game,saved)+"，操作已取消":
                         num(call(inv,"TryAdd",{&id,&qty}))?"已备份至 "+to_string(saved)+" 槽，获得 "+items[id].name+" ×3":"无法添加";
                 }
             }
@@ -514,6 +559,7 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
         if(action!=6)row(out,"R",result);
     }
     row(out,"S",state,num(call(inv,"GetTotalMoney")),active?1:0,fighting?1:0);
+    row(out,"Y",settingBool(settings,"get_AllowMazeSaving"),settings?1:0);
     if(scene&&!fighting)decision(out,game,action==9?id:0,who,slot);
     else {questionKey.clear();}
     if(page==3&&scene&&state==1){
