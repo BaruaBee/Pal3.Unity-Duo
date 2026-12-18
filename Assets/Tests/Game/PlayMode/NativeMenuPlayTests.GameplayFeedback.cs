@@ -985,6 +985,105 @@ namespace Pal3.Game.Tests
         }
 #endif
 
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator GroundTapStopsAtContactAndCanRetreat()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            // Actor 21 stands between the player and the floor beside prop 53.
+            yield return CheckGroundTapRetreat(ObjectMovementLoad("q02", "q02"), new Vector2Int(46, 128), 53);
+            // The low static prop comes into contact below the centre probe.
+            yield return CheckGroundTapRetreat(ObjectMovementLoad("q16", "n04"), new Vector2Int(20, 23), 5);
+            // A stopped hammer blocks the path well before the tapped waypoint.
+            yield return CheckGroundTapRetreat(ObjectMovementLoad("m24", "2"), new Vector2Int(84, 9), 5);
+#elif PAL3A
+            var scene = ObjectMovementLoad("q03", "n01");
+            // Isolate the solid prop from the ghost cat event in the same room.
+            var trigger = scene.GetSceneObjects().Single(x =>
+                x.ObjectInfo.Type == SceneObjectType.AutoTrigger && x.ObjectInfo.ScriptId == 4004);
+            Pal3.Instance.Execute(new SceneActivateObjectCommand(trigger.ObjectInfo.Id, 0));
+            yield return CheckGroundTapRetreat(scene, new Vector2Int(20, 8), 3);
+#endif
+        }
+
+        private static IEnumerator CheckGroundTapRetreat(GameScene scene, Vector2Int tile, int objectId)
+        {
+            var start = scene.GetTilemap().GetWorldPosition(tile, 0);
+            var prop = scene.GetSceneObject(objectId);
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            player.Transform.Position = start;
+            yield return new WaitForFixedUpdate();
+            Vector3 center = prop.GetGameEntity().GetComponent<BoxCollider>().bounds.center;
+            center.y = start.y;
+            if (prop is CollidableObject)
+            {
+                yield return prop.InteractAsync(MechanismContact(scene, objectId));
+                yield return new WaitForFixedUpdate();
+            }
+
+            IEnumerator Tap(Vector3 point)
+            {
+                Assert.That(movement.MoveToTapPoint(new Dictionary<int, (Vector3, bool)> { [0] = (point, false) }, true), Is.True);
+                for (int i = 0; i < 120 && movement.IsMovementInProgress(); i++)
+                    yield return new WaitForFixedUpdate();
+                Assert.That(movement.IsMovementInProgress(), Is.False);
+            }
+
+            yield return Tap(center);
+            Assert.That(Vector3.Distance(center, player.Transform.Position), Is.LessThan(Vector3.Distance(center, start)),
+                "The player must approach the obstacle before stopping.");
+            yield return Tap(start);
+            Assert.That(Vector3.Distance(start, player.Transform.Position), Is.LessThan(.25f));
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GroundTapStopsAtNpcWithOffsetWalkingCapsule()
+        {
+            yield return BootAndEnter();
+            Get<TeamManager>().AddActor(PlayerActorId.ChangQing);
+            var scene = ObjectMovementLoad("q02", "q02");
+            Pal3.Instance.Execute(new ActorEnablePlayerControlCommand((int)PlayerActorId.ChangQing));
+            var player = scene.GetActorGameEntity((int)PlayerActorId.ChangQing);
+            var movement = player.GetComponent<ActorMovementController>();
+            var npc = scene.GetActorGameEntity(16).GetComponent<ActorActionController>().GetCollider();
+            Vector3 center = npc.bounds.center;
+            center.y = scene.GetTilemap().GetWorldPosition(new Vector2Int(81, 150), 0).y;
+            Vector3 start = center - Vector3.forward * 2f;
+            var tick = new WaitForFixedUpdate();
+            float previous = Time.captureDeltaTime;
+            try
+            {
+                // At 120 Hz the walking capsule touches the NPC before the forward probe does.
+                Time.captureDeltaTime = 1f / 120f;
+                player.Transform.Rotation = Quaternion.identity;
+                player.Transform.Position = start;
+                Physics.SyncTransforms();
+                yield return tick;
+                yield return tick;
+
+                IEnumerator Walk(Vector3 target)
+                {
+                    var points = new Dictionary<int, (Vector3, bool)> { [0] = (target, false) };
+                    Assert.That(movement.MoveToTapPoint(points, false), Is.True);
+                    for (int i = 0; i < 100 && movement.IsMovementInProgress(); i++)
+                        yield return tick;
+                    Assert.That(movement.IsMovementInProgress(), Is.False);
+                }
+
+                yield return Walk(center + Vector3.forward * 1.9f);
+                Assert.That(player.Transform.Position.z, Is.InRange(start.z + .2f, center.z));
+                yield return Walk(start);
+                Assert.That(Vector3.Distance(start, player.Transform.Position), Is.LessThan(.25f));
+            }
+            finally
+            {
+                Time.captureDeltaTime = previous;
+            }
+        }
+#endif
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator CollisionEffectsRespectNativeLifetimeAcrossSaveAndReentry()
         {
@@ -1009,7 +1108,18 @@ namespace Pal3.Game.Tests
                     InitObjectId = id,
                     PlayerActorGameEntity = scene.GetActorGameEntity(0),
                 };
+                Assert.That(target.ShouldGoToCutsceneWhenInteractionStarted(), Is.False);
+                var collider = target.GetGameEntity().GetComponent<BoxCollider>();
+                var upright = new Bounds(collider.center, collider.size);
                 yield return target.InteractAsync(Contact());
+                Assert.That(target.GetGameEntity().GetComponent<BoxCollider>(), Is.SameAs(collider));
+                Assert.That(collider.isTrigger, Is.False);
+                if (collider.enabled)
+                {
+                    var settled = new Bounds(collider.center, collider.size);
+                    Assert.That(upright.SqrDistance(settled.min), Is.LessThan(.000001f));
+                    Assert.That(upright.SqrDistance(settled.max), Is.LessThan(.000001f));
+                }
                 Assert.That(target.ObjectInfo.SwitchState, Is.Zero);
                 var save = (GameSaveSnapshot)Call(saves, "CaptureSnapshot");
                 var record = save.World.SingleOrDefault(x => x.City == city && x.Scene == room && x.Id == id);
@@ -1020,8 +1130,7 @@ namespace Pal3.Game.Tests
                 Assert.That(record?.State.SwitchState, Is.Null);
                 if (!falls)
                 {
-                    var collider = target.GetGameEntity().GetComponent<BoxCollider>();
-                    Assert.That(collider.isTrigger, Is.False);
+                    Assert.That(collider.enabled, Is.True);
                     var repeat = target.InteractAsync(Contact());
                     Assert.That(repeat.MoveNext(), Is.True);
                     var animation = (IEnumerator)repeat.Current;
@@ -1059,6 +1168,11 @@ namespace Pal3.Game.Tests
                     renderer = target.GetCvdModelRenderer();
                     Assert.That(renderer.GetCurrentAnimationTime(),
                         Is.EqualTo(completed ? renderer.GetDefaultAnimationDuration() : 0f).Within(.001f));
+                    if (!completed)
+                    {
+                        var restored = target.GetGameEntity().GetComponent<BoxCollider>();
+                        Assert.That(restored.size, Is.EqualTo(upright.size), "Loading mid-animation must keep the original clearance.");
+                    }
                     yield return target.InteractAsync(Contact());
                     Assert.That(target.ObjectInfo.Times, Is.EqualTo(9));
                     Assert.That(states.TryGetSceneObjectStateOverride(city, room, id, out var saved), Is.True);
@@ -1163,6 +1277,85 @@ namespace Pal3.Game.Tests
 #endif
             yield return null;
             yield return Wait(() => Application.isFocused, "QA Game view focus");
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator GroundTapStopsAtAnOccupiedCornerOrEndpoint()
+        {
+            yield return BootAndEnter();
+            var scene = LoadSavingPointScene();
+            var enemy = scene.GetAllActors().Values.First(actor => actor.FieldMonsterId != 0);
+            Pal3.Instance.Execute(new ActorActivateCommand(enemy.Id, 1));
+            var entity = scene.GetActorGameEntity(enemy.Id);
+            var player = scene.GetActorGameEntity(0);
+            var movement = player.GetComponent<ActorMovementController>();
+            movement.SetNavLayer(entity.GetComponent<ActorMovementController>().GetCurrentLayerIndex());
+            var animation = player.GetComponent<ActorActionController>();
+            var bounds = entity.GetComponent<Collider>().bounds;
+            float offset = animation.GetRendererBounds().center.y - player.Transform.Position.y;
+            var contact = bounds.center + Vector3.left * (bounds.extents.x + animation.GetCollider().radius) - Vector3.up * offset;
+            player.Transform.Position = contact;
+            var end = contact + Vector3.right * .04f;
+            Call(movement, "OnCollisionEnterGameEntity", entity);
+            try
+            {
+                foreach (var route in new[] { new[] { end }, new[] { end, contact + Vector3.forward * .2f } })
+                {
+                    movement.SetupPath(route, MovementMode.Walk, EndOfPathActionType.Idle, false, tapPortal: -1);
+                    Physics.SyncTransforms();
+                    Assert.That(Call(movement, "FindBlockingEntity", contact, end), Is.SameAs(entity));
+                    Call(movement, "OnUpdateGameEntity", .05f);
+                    Assert.That(movement.IsMovementInProgress(), Is.False);
+                    Assert.That(player.Transform.Position, Is.EqualTo(contact));
+                }
+            }
+            finally
+            {
+                Call(movement, "OnCollisionExitGameEntity", entity);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator MonsterContactRequiresSimilarGroundHeightAndRetriesWhileTouching()
+        {
+            yield return BootAndEnter();
+            var scene = LoadSavingPointScene();
+            var monster = scene.GetAllActors().Values.First(actor => actor.FieldMonsterId != 0);
+            Pal3.Instance.Execute(new ActorActivateCommand(monster.Id, 1));
+            var enemy = scene.GetActorGameEntity(monster.Id);
+            var player = scene.GetActorGameEntity(0);
+            var settings = Get<GameSettings>();
+            bool previous = settings.IsTurnBasedCombatEnabled;
+            bool automatic = settings.IsAutomaticCombatEnabled;
+            var simulation = Physics.simulationMode;
+            try
+            {
+                settings.IsAutomaticCombatEnabled = false;
+                settings.IsTurnBasedCombatEnabled = false;
+                Physics.simulationMode = SimulationMode.Script;
+                // Keep real capsules touching as the player descends an adjacent stair.
+                var feet = enemy.Transform.Position;
+                player.Transform.Position = feet + Vector3.up * 1.3f + Vector3.left * .3f;
+                Physics.SyncTransforms();
+                var a = enemy.GetComponent<Collider>();
+                var b = player.GetComponent<Collider>();
+                Assert.That(Physics.ComputePenetration(a, a.transform.position, a.transform.rotation,
+                    b, b.transform.position, b.transform.rotation, out _, out _), Is.True);
+                Physics.Simulate(Time.fixedDeltaTime);
+                Assert.That(monster.IsActive, Is.True, "A capsule extending past the ledge must not start an encounter.");
+                Assert.That(player.GetComponent<ActorMovementController>().IsDuringCollision(), Is.True);
+
+                player.Transform.Position = feet + Vector3.left * .3f;
+                Physics.SyncTransforms();
+                Physics.Simulate(Time.fixedDeltaTime);
+                Assert.That(monster.IsActive, Is.False, "Returning to the same height must trigger the existing contact.");
+            }
+            finally
+            {
+                Physics.simulationMode = simulation;
+                settings.IsTurnBasedCombatEnabled = previous;
+                settings.IsAutomaticCombatEnabled = automatic;
+            }
         }
 
         [UnityTest, Category("LocalGameData")]
@@ -1471,6 +1664,15 @@ namespace Pal3.Game.Tests
                 player.Transform.Position = home + Vector3.right * 200;
                 Call(gameplay, "UpdateFieldMonsters", 1f / 60);
                 Assert.That(movement.IsMovementInProgress(), Is.True, "The original authored route resumes after field ownership ends.");
+
+                // A temporary movement can replace the patrol without a script waiter.
+                movement.CancelMovement();
+                movement.SetupPath(new[] { home + Vector3.forward }, MovementMode.Walk, EndOfPathActionType.Idle, ignoreObstacle: true);
+                player.Transform.Position = home + Vector3.right;
+                Call(gameplay, "UpdateFieldMonsters", 1f / 60);
+                Assert.That(pursuits.Contains(enemy.Id), Is.False);
+                Assert.That(movement.IsMovementInProgress(), Is.True);
+                Assert.That(movement.IsFollowingAuthoredPatrol, Is.False);
 
                 Call(movement, "BeginScriptedMovement");
                 Assert.That(movement.HasScriptedMovement, Is.True);

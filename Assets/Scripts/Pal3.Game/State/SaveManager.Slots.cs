@@ -355,9 +355,65 @@ namespace Pal3.Game.State
                 ("Q16", "N07") => "听潮居贰楼走廊",
                 _ => null,
             };
+#elif PAL3A
+            // Match the destination names in the scene transition scripts.
+            // Only numbered areas use the scene number as a suffix.
+            string area = (city?.ToUpperInvariant(), scene?.ToUpperInvariant()) switch
+            {
+                ("M01", "1" or "2") => "登云麓" + AreaNumber(scene),
+                ("M02", "1") => "地脉门户道路",
+                ("M02", "2") => "地脉门户大厅",
+                ("M04", "1" or "2" or "3") => "少阳三焦" + AreaNumber(scene),
+                ("M05", "1" or "2" or "3" or "4") => "厥阴心包" + AreaNumber(scene),
+                ("M06", "1" or "2" or "3") => "纳林河源" + AreaNumber(scene),
+                ("M07", "1" or "2" or "3") => "阳名百纳" + AreaNumber(scene),
+                ("M09", "1" or "2") => "太阴归尘" + AreaNumber(scene),
+                ("M10", "1" or "2") => "蜀山故道" + AreaNumber(scene) + "层",
+                ("M11", "4" or "5" or "6" or "7" or "8" or "9" or "10") => "锁妖塔" + AreaNumber(scene) + "层",
+                ("M12", "1" or "2" or "3") => "太阳华池" + AreaNumber(scene),
+                ("M13", "1" or "2" or "3" or "4" or "5" or "6") => "魔界之门" + AreaNumber(scene),
+                ("M14", "1" or "2" or "3" or "4") => "少阴凝碧" + AreaNumber(scene),
+                ("M15", "1") => "月光城森林",
+                ("M15", "2" or "3") => "月光城" + AreaNumber(scene),
+                ("M16", "1") => "少阳参天一层",
+                ("M16", "2") => "少阳参天树洞一",
+                ("M16", "3") => "少阳参天二层",
+                ("M16", "4") => "少阳参天树洞二",
+                ("M16", "5") => "少阳参天三层",
+                ("M17", "1") => "厥阴蔽日东北部",
+                ("M17", "2") => "厥阴蔽日西北部",
+                ("M17", "3") => "厥阴蔽日西南部",
+                ("M17", "4") => "厥阴蔽日东南部",
+                ("M18", "1" or "2" or "3" or "4") => "盘古之心" + AreaNumber(scene),
+                ("M19", "2") => "里蜀山内城地城",
+                ("M19", "3") => "山体迷宫一层",
+                ("M19", "4") => "山体迷宫二层",
+                // M19/1035–1049 and 1005–1031 use different sequences for the two sets of dwellings.
+                ("M19", { Length: 2 } room) when room[0] == '5' && room[1] is >= 'A' and <= 'H'
+                    => "妖居" + "甲乙丙丁戊己庚辛"[room[1] - 'A'],
+                ("M19", { Length: 2 } room) when room[0] == '6' && room[1] is >= 'A' and <= 'N'
+                    => "妖居" + "子丑寅卯辰巳午未申酉戌亥壬癸"[room[1] - 'A'],
+                ("M19", "7") => "里蜀山收藏室",
+                ("M19", "8") => "燎日居所",
+                ("Q02", "Q" or "QH" or "QY" or "QL" or "QT" or "QS" or "QTY") => "蜀山前山",
+                ("Q02", "H" or "HH" or "HY" or "HL" or "HT" or "HS" or "HTY") => "蜀山后山",
+                ("Q02", "X" or "XH" or "XY" or "XL" or "XT" or "XS" or "XTY") => "蜀山西侧",
+                ("Q02", "Y" or "YH" or "YY" or "YL" or "YT" or "YS" or "YTY") => "御风台",
+                ("Q02", "Z" or "ZH" or "ZL" or "ZT" or "ZS") => "醮坛",
+                ("Q04", "WB") => "里蜀山外城北部",
+                ("Q04", "WN") => "里蜀山外城南部",
+                ("Q04", "N" or "NY") => "里蜀山内城",
+                ("Q09", "B") => "渝州北部",
+                ("Q09", "D") => "渝州东南",
+                ("Q09", "X") => "渝州西南",
+                ("Q09", "S") => "渝州上层",
+                _ => null,
+            };
+
+            static char AreaNumber(string id) => id == "10" ? '十' : "〇一二三四五六七八九"[id[0] - '0'];
+#endif
             if (area != null)
                 return area;
-#endif
             return SceneConstants.SceneCpkNameInfos.FirstOrDefault(entry =>
                 string.Equals(entry.cpkName, city + ".cpk", StringComparison.OrdinalIgnoreCase)).sceneName
                 ?? $"{city}/{scene}";
@@ -443,36 +499,23 @@ namespace Pal3.Game.State
             get; set;
         }
 
-        // Keep native PgUp page permission separate from SeekToSaveLoad,
-        // which also permits scripted UI entry.
-        internal bool NativeSaveShortcutEnabled
-        {
-            get; set;
-        }
-
+        // PgUp changes the active page, never the permission to write a slot.
         internal bool CanUseNativeSaveShortcut()
         {
 #if PAL3
-            if (!CanCaptureSnapshot() || _gameStateManager.GetCurrentState() != GameState.UI)
-                return false;
-            var scene = _sceneManager.GetCurrentScene().GetSceneInfo();
-            return NativeSystemSaveEnabled ||
-                SceneStorageRules.AllowsOrdinarySave(scene.SceneType, scene.CityName);
+            return _gameStateManager.GetCurrentState() == GameState.UI && CanSave();
 #elif PAL3A
             return false;
 #endif
         }
 
-        internal bool CanSave() => CanSaveWithoutShortcut() ||
-            NativeSaveShortcutEnabled && CanUseNativeSaveShortcut();
-
-        internal bool CanSaveWithoutShortcut()
+        internal bool CanSave()
         {
             if (!CanCaptureSnapshot())
                 return false;
             var scene = _sceneManager.GetCurrentScene().GetSceneInfo();
             return NativeSystemSaveEnabled && _gameStateManager.GetCurrentState() == GameState.UI ||
-                SceneStorageRules.AllowsOrdinarySave(scene.SceneType, scene.CityName);
+                SceneStorageRules.AllowsOrdinarySave(scene.SceneType, ServiceLocator.GetExisting<Settings.GameSettings>()?.AllowMazeSaving == true);
         }
 
         internal bool CanLoadFromCurrentLocation => SceneStorageRules.AllowsUserLoad(
@@ -892,6 +935,10 @@ namespace Pal3.Game.State
                     (active && actor.Info.InitBehaviour is ActorBehaviourType.None or ActorBehaviourType.Hold))
                 {
                     CapturePose(entity, state);
+                    if (active && actor.CanReturnFromPursuit && !state.MonsterReturnPortal.HasValue &&
+                        entity.GetComponent<ActorMovementController>() is { IsOnSpawnLayer: true, HasScriptedMovement: false } movement &&
+                        !movement.IsMovementInProgress())
+                        state.MonsterReturningHome = ServiceLocator.Instance.Get<GamePlay.PlayerGamePlayManager>().HasPendingMonsterReturn(id);
                     // Unplaced actors may have a sentinel layer. Retain their position and heading.
                     if (id != result.Player && (state.Layer < 0 || state.Layer >= scene.GetTilemap().GetLayerCount()))
                         state.Layer = null;
@@ -939,6 +986,7 @@ namespace Pal3.Game.State
             var movement = entity.GetComponent<ActorMovementController>();
             Vector3 position = movement.GetWorldPosition();
             state.Layer = movement.GetCurrentLayerIndex();
+            state.MonsterReturnPortal = movement.MonsterReturnPortal;
             state.X = position.x;
             state.Y = position.y;
             state.Z = position.z;
@@ -1089,11 +1137,14 @@ namespace Pal3.Game.State
 #if PAL3A
             actorIds.UnionWith(Enum.GetValues(typeof(FengYaSongActorId)).Cast<FengYaSongActorId>().Select(id => (int)id));
 #endif
-            if (save.Actors.Any(item => !actorIds.Contains(item.Key) || item.Value == null ||
-                !IsValidActor(item.Key, item.Value, navigation.Layers.Length, save.Player)))
-                return false;
-
             var map = new Tilemap(navigation);
+            if (save.Actors.Any(item => !actorIds.Contains(item.Key) || item.Value == null ||
+                !IsValidActor(item.Key, item.Value, navigation.Layers.Length, save.Player) ||
+                item.Value.HasMonsterReturn && (!item.Value.Layer.HasValue || !item.Value.X.HasValue ||
+                    item.Value.MonsterReturnPortal is int portal && (!map.HasPortalPair(portal) || item.Value.MonsterReturningHome) ||
+                    item.Value.MonsterReturningHome && item.Value.Active != true ||
+                    !scene.NpcInfos.Any(npc => npc.Id == item.Key && npc.Type == ActorType.CombatNpc))))
+                return false;
             if (!map.TryGetTile(new Vector3(leader.X.Value, leader.Y.Value, leader.Z.Value), leader.Layer.Value, out _))
                 return false;
 
@@ -1108,7 +1159,9 @@ namespace Pal3.Game.State
                         !Array.Exists(scene.ObjectInfos, info => info.Id == id &&
                             Scene.SceneObjects.PushableObject.IsRoomBox(info) &&
                             MathF.Abs(position.Y - info.GameBoxPosition.Y) < .1f &&
-                            map.TryGetTile(position.ToUnityPosition(), info.LayerIndex, out var tile) && tile.IsWalkable()))
+                            // 0.90 allowed box centres on the first ring. The stricter actor
+                            // clearance applies to new steps, not to previously saved box positions.
+                            map.TryGetTile(position.ToUnityPosition(), info.LayerIndex, out var tile) && tile.HasGround()))
                         return false;
                 }
             }
@@ -1876,6 +1929,7 @@ namespace Pal3.Game.State
                 return;
 #endif
             IGameEntity entity = scene.GetActorGameEntity(id);
+            ActorMovementController patrol = null;
             if (state.Layer.HasValue || state.X.HasValue || state.Y.HasValue)
             {
                 var movement = entity.GetComponent<ActorMovementController>();
@@ -1890,10 +1944,13 @@ namespace Pal3.Game.State
 
                 Vector3 position = entity.Transform.Position;
                 position = new Vector3(state.X ?? position.x, state.Y ?? position.y, state.Z ?? position.z);
-#if PAL3
-                position = movement.RestoreMonsterPosition(position, checkGate: scene.GetSceneInfo().Is("m24", "1"));
-#endif
+                position = movement.RestoreMonsterPosition(position);
+                movement.RestoreMonsterReturnPortal(state.MonsterReturnPortal);
                 entity.Transform.Position = position;
+                // A recovery onto a bank or back to spawn invalidates the
+                // saved heading as evidence of progress along the route.
+                if (state.Active == true && state.Facing.HasValue && state.X == position.x && state.Z == position.z)
+                    patrol = movement;
             }
 
             // Activating a patrol starts its authored route from the restored position.
@@ -1910,6 +1967,23 @@ namespace Pal3.Game.State
             if (state.Facing is { } facing)
                 entity.Transform.Rotation = Quaternion.Euler(0f, facing, 0f);
 #endif
+            if (state.HasMonsterReturn && scene.GetActor(id).CanReturnFromPursuit &&
+                entity.GetComponent<ActorMovementController>() is { } returning &&
+                (returning.MonsterReturnPortal.HasValue || state.MonsterReturningHome && returning.IsOnSpawnLayer))
+            {
+                // Activation can restart an authored patrol before its owner
+                // has reached home. Resume the interrupted return first.
+                if (returning.IsFollowingAuthoredPatrol)
+                    returning.CancelMovement();
+                var animation = entity.GetComponent<ActorActionController>();
+                animation.AdoptFieldMonsterWalkIfWalking();
+                animation.StopFieldMonsterWalk();
+                if (state.MonsterReturningHome)
+                    ServiceLocator.Instance.Get<GamePlay.PlayerGamePlayManager>().RestoreMonsterReturn(id);
+            }
+            else
+                patrol?.RestorePatrolProgress();
+
             if (state.Script is { } script)
                 scene.GetActor(id).ChangeScriptId(unchecked((uint)script));
 #if PAL3A
