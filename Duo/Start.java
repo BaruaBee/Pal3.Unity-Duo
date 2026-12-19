@@ -61,6 +61,10 @@ public final class Start extends Activity {
                 ready=true;note.setText("本地资源就绪   ·   首次打开游戏可能需要稍候");
                 enter.setText("    进入游戏    ");
             });}
+            catch(java.io.FileNotFoundException e){runOnUiThread(()->{
+                ready=true;note.setText("未内置游戏数据 · 进入后按提示选择原版数据目录");
+                enter.setText("    进入游戏    ");
+            });}
             catch(Exception e){runOnUiThread(()->note.setText("准备失败  "+e.getMessage()+"\n请检查可用空间后重启")); }
         },"DuoData").start();
     }

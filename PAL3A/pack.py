@@ -124,6 +124,10 @@ def prepare(base,root,path):
             if name=='AndroidManifest.xml':b=manifest(b)
             if name=='resources.arsc':b=b.replace('com.Jackil.PAL3A'.encode('utf-16le'),PKG.encode('utf-16le'))
             dst.writestr(name,b,compress_type=e.compress_type)
+        if root is None:
+            # Data-less APK: the game imports an original data directory itself.
+            dst.write(Path(__file__).resolve().parent.parent/'LICENSE','assets/Duo-LICENSE.txt')
+            return
         index=[]
         for folder,ext in [('basedata','cpk'),('scene','cpk'),('movie','cpk'),('music','cpk'),('snd','wav')]:
             files=sorted((root/folder).glob('*.'+ext))
@@ -143,6 +147,7 @@ def prepare(base,root,path):
 if __name__=='__main__':
     build=Path(sys.argv[2])
     if sys.argv[1]=='prepare':prepare(Path(sys.argv[3]),Path(sys.argv[4]),build/'base.apk')
+    elif sys.argv[1]=='preparebase':prepare(Path(sys.argv[3]),None,build/'base.apk')
     else:
         with zipfile.ZipFile(build/'base.apk') as base:
             check_display_text(base.read(METADATA))

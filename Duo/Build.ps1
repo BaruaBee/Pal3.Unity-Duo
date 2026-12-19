@@ -8,7 +8,8 @@ param(
  [Parameter(Mandatory=$true)] [string]$Output,
  [string]$Python="python",
  [switch]$ReuseData,
- [switch]$ReuseNative
+ [switch]$ReuseNative,
+ [switch]$NoData
 )
 $ErrorActionPreference='Stop'
 function Assert-Result { if ($LASTEXITCODE -ne 0) { throw "Build step failed with code $LASTEXITCODE" } }
@@ -23,7 +24,11 @@ Assert-Result
 & $Python "$PSScriptRoot/choices.py" $Build
 Assert-Result
 if (!$ReuseData) {
- & $Python "$PSScriptRoot/pack.py" prepare $Build $Player $GameFiles
+ if ($NoData) {
+  & $Python "$PSScriptRoot/pack.py" preparebase $Build $Player
+ } else {
+  & $Python "$PSScriptRoot/pack.py" prepare $Build $Player $GameFiles
+ }
  Assert-Result
 }
 if (!$ReuseNative) {
