@@ -1,4 +1,4 @@
-// Pinned to Pal3.Unity v0.91 Android arm64. Runs only on the UnityMain looper.
+// Pinned to Pal3.Unity v0.92 Android arm64. Runs only on the UnityMain looper.
 // Use exported IL2CPP reflection APIs. No hooks, instruction patches or object addresses.
 #include <jni.h>
 #include <dlfcn.h>
@@ -317,8 +317,12 @@ static void decision(S& out,P game,int request,int index,int expected){
         P elapsed=field(dm,"_reactionElapsed");
         if(sizeOf(cls(elapsed))!=8)return;
         double seconds=*static_cast<double*>(object_unbox(elapsed));
-        if(!(seconds>=0 && seconds<4))return;
-        ms=4000-int(1000*seconds);
+        if(!(seconds>=0))return;
+        // v0.92 uses a variant-aware deadline, rounded to microseconds:
+        // PAL3 accepts the exact 4.0s boundary, PAL3A expires at 4.0s.
+        P expired=invoke(cls(dm),nullptr,"ReactionExpired",{&seconds});
+        if((expired&&num(expired))||(!expired&&seconds>=4))return;
+        ms=max(1,4000-int(1000*seconds));
     }
     if(request==ticket&&expected==count&&index>=0){
         if(!timed&&index<count){
@@ -329,7 +333,9 @@ static void decision(S& out,P game,int request,int index,int expected){
     // A click while the text is typing first reveals it. Continue requesting
     // the normal skip only while this exact timed coroutine is still waiting.
     if(timed&&responding&&!num(call(field(game,"_gameStateManager"),"get_IsDebugging"))){
-        if(!val(dm,"_isSkipDialogueRequested"))put(dm,"_isSkipDialogueRequested",true);
+        P clock=field(game,"_gameTimeProvider");
+        if(!(clock&&num(call(clock,"get_IsPaused")))&&!val(dm,"_isSkipDialogueRequested"))
+            put(dm,"_isSkipDialogueRequested",true);
     }
     row(out,"H",script.substr(0,3),sid,int(pc),count,ticket,ms);
 }

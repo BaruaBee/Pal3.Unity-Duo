@@ -18,7 +18,7 @@ with zipfile.ZipFile(apk) as z:
     for name in classes:assert ('Lduo/'+name+';').encode() in dex
     assert '双屏项目免费开源，请勿付费购买'.encode() in dex
     assert b'github.com/BaruaBee/Pal3.Unity-Duo' in dex and b'BaruaBee' in dex
-    assert '0.91.13'.encode('utf-16le') in z.read('AndroidManifest.xml')
+    assert '0.92.14'.encode('utf-16le') in z.read('AndroidManifest.xml')
     art=Path(__file__).with_name('Art.ps1').read_text(encoding='utf8')
     ids=re.search(r'\$ids=.*?@\(([0-9,]+)\)',art).group(1).split(',')
     for idx in ids:
@@ -66,7 +66,7 @@ with zipfile.ZipFile(apk) as z:
                    '_activeDialogue','_selectionOwner','_cameraTransform','_miniGameHost','_saveManager',
                    '_playerActorMovementController','RecoverStuckPlayer','get_AllowMazeSaving','TrySaveGlobalSettings',
                    'get_IsTurnBasedCombatEnabled','get_IsLoadingScene','get_IsOverworldSuspendedForBattle',
-                   'get_IsRestoring','GetNumberOfRunningScripts'):
+                   'get_IsRestoring','GetNumberOfRunningScripts','ReactionExpired','_gameTimeProvider','get_IsPaused'):
         assert symbol.encode()+b'\0' in metadata and symbol.encode()+b'\0' in own,symbol
     assert '跟随全局'.encode() in dex
     assert '检查并脱困'.encode() in dex and '迷宫随时存档'.encode() in dex

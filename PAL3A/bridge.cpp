@@ -1,4 +1,4 @@
-// Pinned to Pal3.Unity v0.91 Android arm64. Runs only on the UnityMain looper.
+// Pinned to Pal3.Unity v0.92 Android arm64. Runs only on the UnityMain looper.
 // Use exported IL2CPP reflection APIs. No hooks, instruction patches or object addresses.
 #include <jni.h>
 #include <dlfcn.h>
