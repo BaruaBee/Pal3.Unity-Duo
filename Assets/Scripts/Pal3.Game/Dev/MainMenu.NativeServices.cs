@@ -11,6 +11,9 @@ namespace Pal3.Game.Dev
     using Core.Contract.Enums;
     using Core.DataReader.Gdb;
     using GameSystems.Team;
+#if PAL3
+    using GameSystems.Trading;
+#endif
     using TMPro;
     using UI.NativeMenus;
     using UnityEngine;
@@ -276,6 +279,8 @@ namespace Pal3.Game.Dev
         }
 
 #if PAL3
+        internal static readonly string[] PawnshopPeriods = { "长", "普通", "短" };
+
         internal sealed class NativePawnshopHomeModel
         {
             internal int Level;
@@ -653,10 +658,10 @@ namespace Pal3.Game.Dev
 
             _nativeView.Text("Policy params heading", "分红与营业策略",
                 new Rect(right.x + 24, right.y + 20, right.width - 48, 30), 21, NativeAccentGold);
-            _nativeView.Text("Policy params sub", "各项设为高、中、低三档，影响定期分红收益",
+            _nativeView.Text("Policy params sub", "当期长短、利息和赎当比例会影响分红",
                 new Rect(right.x + 24, right.y + 52, right.width - 48, 24), 15, NativeLight);
 
-            RenderPawnshopPolicyRow("当期", period, levels, setPeriod, right.x + 24, right.y + 106, right.width - 48);
+            RenderPawnshopPolicyRow("当期", period, PawnshopPeriods, setPeriod, right.x + 24, right.y + 106, right.width - 48);
             RenderPawnshopPolicyRow("利息", accrual, levels, setAccrual, right.x + 24, right.y + 184, right.width - 48);
             RenderPawnshopPolicyRow("赎当", unhock, levels, setUnhock, right.x + 24, right.y + 262, right.width - 48);
 
@@ -834,7 +839,9 @@ namespace Pal3.Game.Dev
 
             if (itemId <= 0 || !_inventory.TryGetItemInfo(itemId, out GameItemInfo item))
             {
-                var empty = _nativeView.Text("Empty item", "请选择物品查看详情",
+                string message = purchaseMode.HasValue && !string.IsNullOrWhiteSpace(footerNote)
+                    ? footerNote : "请选择物品查看详情";
+                var empty = _nativeView.Text("Empty item", message,
                     new Rect(frame.x + 22, showcaseTop + (showcaseHeight - 48f) * 0.5f, frame.width - 44, 48),
                     16, NativeLight);
                 empty.alignment = TextAlignmentOptions.Center;
@@ -870,7 +877,7 @@ namespace Pal3.Game.Dev
             metaText.fontSizeMax = 13f;
 
             float descTop = paperTop;
-            string stats = FormatItemStats(item);
+            var (stats, desc) = NativeServiceItemDetails(item);
             if (!string.IsNullOrEmpty(stats))
             {
                 float statsWidth = frame.width - 36f;
@@ -880,7 +887,6 @@ namespace Pal3.Game.Dev
                 descTop += statsHeight + 4f;
             }
 
-            string desc = CleanServiceText(item.Description);
             if (!string.IsNullOrWhiteSpace(footerNote))
                 desc = string.IsNullOrWhiteSpace(desc) ? footerNote : $"{desc}\n\n{footerNote}";
 
@@ -892,8 +898,13 @@ namespace Pal3.Game.Dev
             ResizeNativeDescription(description, descScroll);
         }
 
-        private void NativeRoleEquipStrip(int selectedItemId, Rect frame)
+        private Button NativeRoleEquipStrip(int selectedItemId, Rect frame, NativeTradeBrowseModel model,
+            (int Actor, EquipmentSlot Slot)? trialFocus)
         {
+            Button focused = null;
+#if PAL3
+            ShopEquipmentFitting fitting = model.Fitting;
+#endif
             bool hasFrame = _nativeView.Picture(@"ui\assistant\Communal\Frame.tga", frame) != null;
             if (!hasFrame)
                 NativePanel(frame);
@@ -947,6 +958,44 @@ namespace Pal3.Game.Dev
                     bool canEquip = _progress.CanEquip(actorId, slot.Value, selectedItemId);
                     if (canEquip)
                     {
+#if PAL3
+                        if (fitting != null && fitting.Contains(selectedItemId))
+                        {
+                            EquipmentSlot comparison = slot.Value;
+                            if (slot.Value == EquipmentSlot.Accessory1)
+                            {
+                                TrialButton(EquipmentSlot.Accessory1, "一", new Rect(portraitX, y + 78, portraitWidth, 30));
+                                TrialButton(EquipmentSlot.Accessory2, "二", new Rect(infoX, y + 78, infoWidth, 30));
+                                int first = fitting.FittedItem(actorId, EquipmentSlot.Accessory1);
+                                int second = fitting.FittedItem(actorId, EquipmentSlot.Accessory2);
+                                if (second == selectedItemId || first != 0 && first != selectedItemId && second == 0)
+                                    comparison = EquipmentSlot.Accessory2;
+                            }
+                            else
+                            {
+                                TrialButton(slot.Value, "", new Rect(portraitX, y + 78, infoRight - portraitX, 30));
+                            }
+                            RenderComparison(comparison, y + 28);
+                            continue;
+
+                            void TrialButton(EquipmentSlot target, string suffix, Rect bounds)
+                            {
+                                int current = fitting.FittedItem(actorId, target);
+                                bool undo = current == selectedItemId;
+                                bool enabled = undo || fitting.HasSpare(selectedItemId);
+                                string label = (undo ? "撤回" : current == 0 ? "试穿" : "换穿") + suffix;
+                                Button button = NativeArtLabelButton(label, bounds, NativeClick(() =>
+                                {
+                                    if (fitting.TryToggle(_progress, actorId, target, selectedItemId))
+                                        NativeRenderTradeBrowser(model, (actorId, target));
+                                }), enabled ? NativeRawBtnPrefix : NativeRawBtnDisabled,
+                                    enabled ? NativeInk : NativeInkMuted, 15, TextAlignmentOptions.Center, enabled);
+                                button.name = $"Trial {actorId} {target}";
+                                if (trialFocus == (actorId, target))
+                                    focused = button;
+                            }
+                        }
+#endif
                         string slotIcon = ResolveEquipSlotArt(item.Type);
                         if (!string.IsNullOrEmpty(slotIcon))
                             _nativeView.Picture(slotIcon, new Rect(infoX, y + 30, equipSlotIconWidth, 22));
@@ -954,8 +1003,17 @@ namespace Pal3.Game.Dev
                             new Rect(equipTagX, y + 32, equipTagWidth, 20), 13, equipableText);
                         equipTag.textWrappingMode = TextWrappingModes.NoWrap;
                         equipTag.overflowMode = TextOverflowModes.Ellipsis;
-                        RenderEquipDeltaArrows(actorId, slot.Value, selectedItemId,
-                            new Rect(infoX, y + 58, infoWidth, 48), primaryText);
+                        RenderComparison(slot.Value, y + 58);
+
+                        void RenderComparison(EquipmentSlot target, float top)
+                        {
+                            int[] deltas = null;
+#if PAL3
+                            deltas = fitting?.PreviewDeltas(actorId, target, selectedItemId);
+#endif
+                            deltas ??= ComputeNativeEquipmentDeltas(actorId, target, selectedItemId);
+                            RenderEquipDeltaArrows(actorId, deltas, new Rect(infoX, top, infoWidth, 48), primaryText);
+                        }
                     }
                     else
                     {
@@ -981,13 +1039,12 @@ namespace Pal3.Game.Dev
                     }
                 }
             }
+
+            return focused;
         }
 
-        private void RenderEquipDeltaArrows(int actorId, EquipmentSlot slot, int candidateItemId, Rect bounds, Color textColor)
+        private void RenderEquipDeltaArrows(int actorId, int[] deltas, Rect bounds, Color textColor)
         {
-            int equippedId = _progress.GetEquipment(actorId, slot);
-            int[] deltas = ComputeNativeEquipmentDeltas(actorId, slot, equippedId, candidateItemId);
-
             var checks = new (ActorAttributeType Attr, string Key)[]
             {
                 (ActorAttributeType.Attack, "W"),
@@ -1042,8 +1099,16 @@ namespace Pal3.Game.Dev
             _ => null,
         };
 
-        private static string FormatItemStats(GameItemInfo item)
+        private static (string Stats, string Description) NativeServiceItemDetails(GameItemInfo item)
         {
+            // Equipment already lists its bonuses in the description. Only the
+            // ancient value belongs on a separate line in the shop and forge.
+            string ancient = item.AncientValue > 0 ? $"古值{item.AncientValue}" : string.Empty;
+            if (ResolveEquipmentSlot(item.Type).HasValue)
+            {
+                return (ancient, NativeEquipmentDescription(item));
+            }
+
             var parts = new List<string>();
             if (item.AttributeImpacts != null)
             {
@@ -1065,10 +1130,10 @@ namespace Pal3.Game.Dev
                 Append(ActorAttributeType.Mp, "神");
             }
 
-            if (item.AncientValue > 0)
-                parts.Add($"古值{item.AncientValue}");
+            if (ancient.Length > 0)
+                parts.Add(ancient);
 
-            return string.Join(" ", parts);
+            return (string.Join(" ", parts), CleanServiceText(item.Description));
         }
 
         private static string CleanServiceText(string text) =>

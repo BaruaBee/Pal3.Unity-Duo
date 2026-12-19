@@ -38,6 +38,30 @@ namespace Pal3.Game.Tests
                 .ToArray();
             Assert.That(clothes.Length, Is.GreaterThan(1));
             int weaker = (int)clothes.First().Id, stronger = (int)clothes.Last().Id;
+            void Render(int selected)
+            {
+                menu.NativeRenderTradeBrowser(new MainMenu.NativeTradeBrowseModel
+                {
+                    ShopName = "商铺",
+                    Purchase = true,
+                    Money = money,
+                    Offers = clothes.Select(item => new MainMenu.NativeTradeOffer
+                    {
+                        ItemId = (int)item.Id,
+                        Name = item.Name,
+                        Type = item.Type,
+                        UnitPrice = Math.Max(1, (int)item.Price),
+                        Owned = inventory.GetQuantity((int)item.Id),
+                        MaxQuantity = 99,
+                    }).ToArray(),
+                    SelectedItemId = selected,
+                    Quantity = 1,
+                    SelectItem = _ => { },
+                    SetQuantity = _ => { },
+                    Back = menu.HideMenu,
+                });
+            }
+
             Action restoreSize = null;
             try
             {
@@ -57,31 +81,18 @@ namespace Pal3.Game.Tests
                     {
                         var beforeItems = inventory.GetAllItems().ToDictionary(pair => pair.Key, pair => pair.Value);
                         int[] beforeAttributes = progress.GetCurrentAttributes(0).ToArray();
-                        menu.NativeRenderTradeBrowser(new MainMenu.NativeTradeBrowseModel
-                        {
-                            ShopName = "商铺",
-                            Purchase = true,
-                            Money = money,
-                            Offers = clothes.Select(item => new MainMenu.NativeTradeOffer
-                            {
-                                ItemId = (int)item.Id,
-                                Name = item.Name,
-                                Type = item.Type,
-                                UnitPrice = Math.Max(1, (int)item.Price),
-                                Owned = inventory.GetQuantity((int)item.Id),
-                                MaxQuantity = 99,
-                            }).ToArray(),
-                            SelectedItemId = selected,
-                            Quantity = 1,
-                            SelectItem = _ => { },
-                            SetQuantity = _ => { },
-                            Back = menu.HideMenu,
-                        });
+                        Render(selected);
                         yield return null;
                         Canvas.ForceUpdateCanvases();
                         var labels = View().Content.GetComponentsInChildren<TextMeshProUGUI>();
                         if (selected == stronger)
                         {
+                            var armor = clothes.Last();
+                            string defense = $"防+{armor.AttributeImpacts[ActorAttributeType.Defense].Value}";
+                            Assert.That(labels.Single(label => label.name == "Item desc").text, Does.Contain(defense));
+                            string stats = labels.SingleOrDefault(label => label.name == "Item stats")?.text ?? string.Empty;
+                            Assert.That(stats, Is.EqualTo(armor.AncientValue > 0 ? $"古值{armor.AncientValue}" : string.Empty));
+
                             int expected = progress.PreviewEquipmentAttributes(0, EquipmentSlot.Clothing, selected)[(int)ActorAttributeType.Defense]
                                 - beforeAttributes[(int)ActorAttributeType.Defense];
                             Assert.That(expected, Is.GreaterThan(0));
@@ -103,7 +114,7 @@ namespace Pal3.Game.Tests
                     restoreSize = null;
                 }
                 Assert.That(progress.TryEquip(0, EquipmentSlot.Clothing, stronger), Is.True);
-                Call(menu, "NativeRoleEquipStrip", weaker, new Rect(0, 0, 206, 600));
+                Render(weaker);
                 var down = View().Content.GetComponentsInChildren<TextMeshProUGUI>().Last(label => label.name == "Equip delta 0 F");
                 int negative = progress.PreviewEquipmentAttributes(0, EquipmentSlot.Clothing, weaker)[(int)ActorAttributeType.Defense]
                     - progress.GetCurrentAttributes(0)[(int)ActorAttributeType.Defense];
