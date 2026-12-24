@@ -1,4 +1,4 @@
-// Pinned to Pal3.Unity v0.92 Android arm64. Runs only on the UnityMain looper.
+// Pinned to Pal3.Unity v0.96 Android arm64. Runs only on the UnityMain looper.
 // Use exported IL2CPP reflection APIs. No hooks, instruction patches or object addresses.
 #include <jni.h>
 #include <dlfcn.h>
@@ -125,6 +125,7 @@ static S as(int x){return to_string(x);}
 template<class... T> static void row(S& out,S name,T... args){
     out+=name;((out+="\t"+as(args)),...);out+='\n';
 }
+#include "Exploration.h"
 static int save(P saves){
     if(!num(call(saves,"CanSave")))return -1;
     for(int i=99;i>=1;i--){
@@ -421,6 +422,7 @@ static void mapData(S& out,P game,P scene,P player,int flags,bool refresh){
     static int lastStory=-1;
     if(!rebuild&&story==lastStory&&gridAge%4!=0)return;
     row(out,"O",story);lastStory=story;
+    mapLoot(out,scene,flags,z,w,h,ox,oy);
     if(story<=0)return;
     S area=str(city);
     for(char& c:area)if(c>='A'&&c<='Z')c+='a'-'A';
@@ -499,6 +501,14 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
     if(!fighting&&duoMini(out,game,action,id,who,slot)){
         questionKey.clear();
         return out;
+    }
+    if(action==15||action==16){
+        if(action==15)listHistory(out,saves);
+        else if(loadHistory(out,game,saves,active,id,who)){
+            lastGrid.clear();previousState=-1;questionKey.clear();
+            return out; // The previous scene may already have been disposed.
+        }
+        action=0;
     }
     companion(out,game,scene,player,inv,progress,team,session,page,action,id,who,slot,active,fighting,state);
     if(action==12)action=0;

@@ -3,7 +3,7 @@ from pathlib import Path
 from pack import METADATA, check_display_text
 import zipfile,sys,hashlib,re
 apk=Path(sys.argv[1])
-root=Path(sys.argv[2])
+root=None if sys.argv[2]=='--no-data' else Path(sys.argv[2])
 def digest(f):
     h=hashlib.sha256()
     with f:
@@ -14,11 +14,14 @@ with zipfile.ZipFile(apk) as z:
     assert not any(p.lower().endswith(('.arc','.save','.p12','.pass')) for p in z.namelist())
     check_display_text(z.read(METADATA))
     dex=z.read('classes2.dex')
-    classes=['Start','Game','Panel','MiniPanel','Companion','Imprint','InstalledData']
+    classes=['Start','Game','Panel','MiniPanel','Companion','Imprint','InstalledData','Exploration']
     for name in classes:assert ('Lduo/'+name+';').encode() in dex
     assert '双屏项目免费开源，请勿付费购买'.encode() in dex
     assert b'github.com/BaruaBee/Pal3.Unity-Duo' in dex and b'BaruaBee' in dex
-    assert '0.92.14'.encode('utf-16le') in z.read('AndroidManifest.xml')
+    assert '0.96.15'.encode('utf-16le') in z.read('AndroidManifest.xml')
+    panel=Path(__file__).with_name('Panel.java').read_text(encoding='utf8')
+    skin=re.search(r'EXPLORATION_SKIN=(\d+)',panel)[1]
+    assert f'assets/duoskin/{skin}.png' in z.namelist()
     art=Path(__file__).with_name('Art.ps1').read_text(encoding='utf8')
     ids=re.search(r'\$ids=.*?@\(([0-9,]+)\)',art).group(1).split(',')
     for idx in ids:
@@ -68,6 +71,11 @@ with zipfile.ZipFile(apk) as z:
                    'get_IsTurnBasedCombatEnabled','get_IsLoadingScene','get_IsOverworldSuspendedForBattle',
                    'get_IsRestoring','GetNumberOfRunningScripts','ReactionExpired','_gameTimeProvider','get_IsPaused'):
         assert symbol.encode()+b'\0' in metadata and symbol.encode()+b'\0' in own,symbol
+    for symbol in ('GetSlotCardData','get_Occupied','_primary','_backup','_loadGeneration','_nativeView',
+                   'get_CanLoadFromCurrentLocation','get_IsInInitView','LoadSlot','Readable','RecoveredBackup','Modified',
+                   'IsDirectlyInteractable','get_CanCollectReward','CollectableObject','RareChestObject','ChestObject'):
+        assert symbol.encode()+b'\0' in metadata and symbol.encode()+b'\0' in own,symbol
+    assert all(s.encode() in dex for s in ('自动存档历史','地图 · 可拾取物','地图 · 宝箱','mapLoot'))
     assert '跟随全局'.encode() in dex
     assert '检查并脱困'.encode() in dex and '迷宫随时存档'.encode() in dex
     assert all(key in own for key in [b'_pageText',b'FormationRules',b'CanCoAttack',b'GetSkills',
@@ -82,12 +90,18 @@ with zipfile.ZipFile(apk) as z:
     assert all(name.encode() in own for name in ['泪眼问花','双头鸟','绿波红露斩','铃中精灵','_selectionOwner','_activeDialogue'])
     funcs=re.findall(rb'X\(\w+\*?,(\w+),',Path(__file__).with_name('bridge.cpp').read_bytes())
     for name in funcs:assert b'il2cpp_'+name+b'\0' in lib,name
-    index=z.read('assets/files.tsv').decode().splitlines()
-    assert len(index)==354
-    for item in index:
-        name,size,sha=item.split('\t')
-        assert (root/name).stat().st_size==int(size)
-        assert digest((root/name).open('rb'))==sha,name
-        assert digest(z.open('assets/duodata/'+name))==sha,name
+    if root is None:
+        assert 'assets/files.tsv' not in z.namelist()
+        assert not any(p.startswith('assets/duodata/') or p.lower().endswith(('.cpk','.sce','.scn','.apk')) for p in z.namelist())
+        assert '未内置游戏数据'.encode() in dex
+        index=[]
+    else:
+        index=z.read('assets/files.tsv').decode().splitlines()
+        assert len(index)==354
+        for item in index:
+            name,size,sha=item.split('\t')
+            assert (root/name).stat().st_size==int(size)
+            assert digest((root/name).open('rb'))==sha,name
+            assert digest(z.open('assets/duodata/'+name))==sha,name
     print(f'Checked {len(index)} local files, {len(funcs)} runtime APIs, {len(classes)} Android classes')
 print(apk.name,apk.stat().st_size,digest(apk.open('rb')))

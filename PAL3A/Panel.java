@@ -37,6 +37,8 @@ final class Panel extends View {
     static final String[] names={"南宫煌","温慧","王蓬絮","星璇","雷元戈","桃子"};
     static final String[] gear={"武器","冠帽","衣饰","鞋履","佩饰一","佩饰二"};
     static final String[] categories={"全部","药品","装备","其他"};
+    static final int EXPLORATION_SKIN=13;
+    final Exploration exploration=new Exploration(this);
     final Game game;
     final SharedPreferences prefs;
     final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -114,7 +116,7 @@ final class Panel extends View {
         cameraUp=prefs.getBoolean("cameraUp",false);
         prefsBits=prefs.getInt("storyView4",prefs.getInt("storyView",1|16)&25 | 2 | 4);
         if(prefs.getBoolean("touchChoices",true))prefsBits|=32;
-        flags=prefs.getInt("optional",0)&128;
+        flags=(prefs.getInt("optional",0)&128)|(prefs.getInt("mapLoot",0)&0xc000);
         game.flags=flags;setBackgroundColor(BG);
         pinch=new ScaleGestureDetector(ctx,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
             public boolean onScale(ScaleGestureDetector detector){
@@ -154,7 +156,7 @@ final class Panel extends View {
                     mapped=true;
                     area=r[1].split("\\.")[0].toLowerCase(Locale.ROOT);
                     if(!room.equals(r[1])||mw!=i(r,3)||mh!=i(r,4)){
-                        room=r[1];mapTime=0;trail.clear();terrain=null;markers.clear();zoom=1;dx=dy=0;
+                        room=r[1];mapTime=0;trail.clear();terrain=null;markers.clear();exploration.loot.clear();zoom=1;dx=dy=0;
                     }
                     place=r[2];mw=i(r,3);mh=i(r,4);x=i(r,5);y=i(r,6);yaw=i(r,7);layer=i(r,8);heading=r.length>9?i(r,9):-1;
                     if(trail.isEmpty()||!trail.get(trail.size()-1).equals(x,y))trail.add(new Point(x,y));
@@ -180,7 +182,8 @@ final class Panel extends View {
                         hint=h;ticket=i(r,5);
                     }
                     break;
-                case "O":story=i(r,1);markers.clear();break;
+                case "O":story=i(r,1);markers.clear();exploration.loot.clear();break;
+                case "LO":case "AL":case "AC":case "AR":exploration.record(r);break;
                 case "T":
                     boolean main=events.contains(area+"."+r[1]+"."+story);
                     if(main)r[5]="";
@@ -217,7 +220,7 @@ final class Panel extends View {
     }
     String signed(int n){return n>0?"+"+n:""+n;}
     String[] member(){for(String[] a:party)if(i(a,1)==actor)return a;return null;}
-    void page(int p){extra.reset();if(p!=page()){items.clear();offset=0;until=0;}game.request=p;selected=0;menu=0;delta="";confirm=null;invalidate();}
+    void page(int p){exploreHelp=false;extra.reset();if(p!=page()){items.clear();offset=0;until=0;}game.request=p;selected=0;menu=0;delta="";confirm=null;invalidate();}
     void rect(Canvas c,float x,float y,float w,float h,int color){
         paint.setStyle(Paint.Style.FILL);paint.setColor(color);c.drawRect(x,y,x+w,y+h,paint);
     }
@@ -437,6 +440,7 @@ final class Panel extends View {
             paint.setStrokeCap(Paint.Cap.BUTT);
         }
         c.restore();
+        exploration.drawLoot(c);
         extra.pins(c);
         for(String[] p:markers)if(visible(p))drawTask(c,p);
         c.save();c.translate(playerXY[0],playerXY[1]);c.rotate(180+yaw+rotation);
@@ -568,6 +572,7 @@ final class Panel extends View {
         button(c,"下页",618,441,159,63,false,()->catalogPage=Math.min(pages-1,catalogPage+1));
     }
     void more(Canvas c){
+        if(menu==Exploration.HISTORY){exploration.history(c);return;}
         if(menu==8){guide(c);return;}
         if(menu==0){
             label(c,"更多",55,36,29,GOLD,false);
@@ -575,7 +580,7 @@ final class Panel extends View {
             button(c,"攻略卷宗",531,7,248,56,true,this::openBook);
             String[] labels={"探索辅助","逆天改命","快捷存档","上屏菜单","好感度","操作说明"};
             int[] icons={253,250,235,238,241,247};
-            for(int k=0;k<6;k++){final int j=k;int x=23+384*(k%2),y=102+114*(k/2);
+            for(int k=0;k<6;k++){final int j=k;int x=23+384*(k%2),y=88+108*(k/2);
                 tablet(c,x,y,370,96,false,new int[]{13,12,13}[k%3]);
                 sprite(c,icons[k],x+24,y+20,123,56,255);
                 label(c,labels[k],x+221,y+48,29,INK,true);
@@ -585,7 +590,8 @@ final class Panel extends View {
                 else if(j==4){flag(128);if((flags&128)!=0)menu=5;}
                 else menu=j+1;
             });}
-            label(c,(flags&128)!=0?favorText():"辅助开关可随时调整，战斗辅助默认关闭",400,476,21,QUIET,true);
+            if((flags&128)!=0)label(c,favorText(),400,496,20,QUIET,true);
+            button(c,"自动存档历史",199,411,402,62,false,exploration::open);
             if((flags&128)==0&&showImprint())imprint.draw(c,false);
             return;
         }
@@ -603,16 +609,19 @@ final class Panel extends View {
             button(c,"检查并脱困",407,234,377,70,false,()->cmd(14,0,0,0));
             button(c,"清除本层足迹",16,312,377,70,false,trail::clear);
             button(c,cameraUp?"地图 · 跟随镜头":"地图 · 固定朝向",407,312,377,70,cameraUp,this::changeMapDirection);
-            button(c,exploreHelp?"收起说明":"展开说明",16,394,210,58,exploreHelp,()->{exploreHelp=!exploreHelp;});
+            exploration.option(c,16,Exploration.ITEMS,"地图 · 可拾取物");
+            exploration.option(c,407,Exploration.CHESTS,"地图 · 宝箱");
+            button(c,exploreHelp?"收起说明":"展开说明",16,458,210,54,exploreHelp,()->exploreHelp=!exploreHelp);
+            label(c,"青色菱形为物品，金色箱子为宝箱",500,484,21,QUIET,true);
             if(exploreHelp){
-                label(c,"关闭好感提示后，仍可轻触下屏选项。",250,397,19,INK,false);
-                label(c,"迷宫随时存档：开启后可在迷宫自由行动时手动存档。",250,423,19,INK,false);
-                label(c,"检查并脱困：仅在角色被困时移至附近可通行位置。",250,449,19,INK,false);
-                label(c,"上屏与手柄始终可用；所有开关可随时调整。",250,475,19,QUIET,false);
-                label(c,"脱困与迷宫存档均由游戏自身规则判定。",250,501,19,QUIET,false);
-            }else{
-                label(c,"开关即时生效，上屏与手柄始终可用",515,409,21,QUIET,true);
-                label(c,"脱困与迷宫存档均由游戏自身规则判定",515,441,20,QUIET,true);
+                hits.clear();tasks.clear();c.drawColor(0xb0001012);
+                tablet(c,55,91,690,370,false,EXPLORATION_SKIN);
+                String[] lines={"上屏与手柄始终可用，关闭好感提示仍能下屏作答。",
+                    "开启迷宫随时存档后，可在迷宫自由行动时保存。",
+                    "检查并脱困仅在角色被困时移到附近可通行位置。",
+                    "物品与宝箱只标记当前层，拾取或开箱后自动更新。"};
+                for(int j=0;j<lines.length;j++)label(c,lines[j],400,153+j*53,22,INK,true);
+                button(c,"收起说明",254,365,292,66,true,()->exploreHelp=false);
             }
         }else if(menu==2){
             label(c,"逆天改命",24,36,26,GOLD,false);

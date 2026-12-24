@@ -11,7 +11,7 @@
 使用独立开发目录以及 Windows Python 3.12 x64（带 Tk），安装本目录 requirements.txt。
 需要 VS 2022 Build Tools 的 Roslyn csc.exe 和 .NET Framework 引用程序集。
 在完整仓库的根目录按 Duo 和 PAL3A 下的说明分别构建，保留两份已验证的构建目录。
-源码包中的 Source 是本版对应的双屏代码和工具代码，可覆盖到 Pal3.Unity v0.92 的相同相对路径。
+源码包中的 Source 是本版对应的双屏代码和工具代码，可覆盖到 Pal3.Unity v0.96 的相同相对路径。
 原版游戏、官方播放器和任何私钥都不应进入版本控制。
 
 以下示例用 PAL3、PAL3A 指向 Steam 目录，CUBE3 指向方块单机版正传，BUILD3、BUILD3A 指向私有构建目录，CSC 指向 Roslyn 编译器。构建目录需保留与 libduo.so 同次生成的 side.inc，以及问情篇的 symbols.inc。工具仅收集其摘要。
@@ -19,19 +19,19 @@
 工作目录必须全新，位于仓库和游戏之外。
 
 ~~~powershell
-$w = 'D:\Build\Duo-1.5'
+$w = 'D:\Build\Duo-1.6'
 $t = 'Tools\DuoBuilder'
 python "$t\stage.py" --stage "$w\runtime" --pal3 "$env:PAL3" --pal3a "$env:PAL3A" --cube3 "$env:CUBE3" --build3 "$env:BUILD3" --build3a "$env:BUILD3A" --csc "$env:CSC"
 python -m PyInstaller --onedir --windowed --noupx --name Pal3DuoBuilder --paths $w --specpath $w --workpath "$w\freeze" --distpath "$w\dist" --hidden-import encodings.gbk "$t\app.py"
 Copy-Item -LiteralPath "$w\runtime" -Destination "$w\dist\Pal3DuoBuilder\_internal\runtime" -Recurse
-python "$t\release.py" $w "$w\Pal3DuoBuilder-v1.5-beta-win64.zip"
+python "$t\release.py" $w "$w\Pal3DuoBuilder-v1.6-beta-win64.zip"
 ~~~
 
 stage.py 只收集两份 ARM64 扩展、DEX、打包脚本、字库、指令定义和文件校验清单等白名单项目。
 从 Art.ps1 复用 CPK 读取代码，和 Atlas.cs、MiniLzo.cs 一起构建两个独立辅助程序。
 sealed.py 固定这批文件的摘要，运行前核验。更换游戏版本、脚本或模块后必须重新生成，禁止绕过校验。
 release.py 需要本机 Git for Windows 所带的 GPLv2 文本，或通过 GPL2_FILE 指定该文件。
-若本地 Python 的 ssl 模块附带证书排除清单（如同目录的 codex-rejected-cas.pem），请把它复制到 `_internal` 后再打包；否则冻结版 HTTPS 下载会找不到该文件。该文件是公开证书数据，已单独列入 release.py 白名单。
+若本地 Python 的 ssl 模块附带证书排除清单（如同目录的 codex-rejected-cas.pem），请把它复制到 `_internal` 后再打包。否则冻结版 HTTPS 下载会找不到该文件。该文件是公开证书数据，已单独列入 release.py 白名单。
 
 ## 验收
 

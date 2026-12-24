@@ -38,7 +38,7 @@ if (!$ReuseNative) {
 Copy-Item "$PSScriptRoot/UnityPlayerActivity.stub" "$Build/UnityPlayerActivity.java" -Force
 & "$jdk/javac.exe" --release 8 -classpath "$AndroidJar" -d "$Build/stub" "$Build/UnityPlayerActivity.java"
 Assert-Result
-& "$jdk/javac.exe" --release 8 -encoding UTF-8 -classpath "$AndroidJar;$Build/stub" -d $classes "$PSScriptRoot/Start.java" "$PSScriptRoot/Game.java" "$PSScriptRoot/Panel.java" "$PSScriptRoot/../DuoShared/MiniPanel.java" "$PSScriptRoot/../DuoShared/Companion.java" "$PSScriptRoot/../DuoShared/Imprint.java" "$PSScriptRoot/../DuoShared/InstalledData.java"
+& "$jdk/javac.exe" --release 8 -encoding UTF-8 -classpath "$AndroidJar;$Build/stub" -d $classes "$PSScriptRoot/Start.java" "$PSScriptRoot/Game.java" "$PSScriptRoot/Panel.java" "$PSScriptRoot/../DuoShared/Exploration.java" "$PSScriptRoot/../DuoShared/MiniPanel.java" "$PSScriptRoot/../DuoShared/Companion.java" "$PSScriptRoot/../DuoShared/Imprint.java" "$PSScriptRoot/../DuoShared/InstalledData.java"
 Assert-Result
 & "$jdk/jar.exe" "-J-Djava.io.tmpdir=$Build" cf "$Build/ui.jar" -C $classes duo
 Assert-Result
@@ -46,7 +46,7 @@ Assert-Result
 Assert-Result
 & $Python "$PSScriptRoot/pack.py" assemble $Build
 Assert-Result
-& "$BuildTools/zipalign.exe" -f -P 16 4 "$Build/raw.apk" "$Build/aligned.apk"
+& $Python "$PSScriptRoot/../Tools/DuoBuilder/alignment.py" "$Build/raw.apk" "$Build/aligned.apk"
 Assert-Result
 $key="$Build/local.p12"
 $secret="$Build/key.pass"
