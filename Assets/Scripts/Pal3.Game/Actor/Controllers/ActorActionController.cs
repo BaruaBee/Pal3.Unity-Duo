@@ -9,6 +9,7 @@ namespace Pal3.Game.Actor.Controllers
     using System.Collections;
     using System.Collections.Generic;
     using System.IO;
+    using Camera;
     using Command;
     using Command.Extensions;
     using Core.Command;
@@ -25,12 +26,12 @@ namespace Pal3.Game.Actor.Controllers
     using Engine.Coroutine;
     using Engine.Extensions;
     using Engine.Logging;
-    using Engine.Renderer;
     using Engine.Services;
     using GamePlay;
     using Script.Waiter;
     using State;
     using UnityEngine;
+    using UnityEngine.UI;
 
     public abstract class ActorActionController : GameEntityScript,
         ICommandExecutor<ActorStopActionAndStandCommand>,
@@ -67,6 +68,7 @@ namespace Pal3.Game.Actor.Controllers
         private bool _isFieldMonsterWalkPaused;
         private bool _isScriptOwnedAction;
         private bool _startingScriptOwnedAction;
+        private (string Name, int Loops)? _pendingPose;
         private WaitUntilCanceled _currentActionWaiter;
 
         public int CurrentActionLoopCount
@@ -92,6 +94,10 @@ namespace Pal3.Game.Actor.Controllers
         private float _opacity = 1f;
         private (string Path, ITexture2D Texture, bool HasAlphaChannel) _textureOverride;
         private WaitUntilCanceled _fadeWaiter;
+        private WaitUntilCanceled _emojiWaiter;
+        private Image _emoji;
+        private ActorEmojiType _emojiType;
+        private Coroutine _emojiRoutine;
         private Rigidbody _rigidbody;
 
         internal bool AllowsActorOverlap
@@ -294,13 +300,13 @@ namespace Pal3.Game.Actor.Controllers
 
         public void Execute(ActorFadeInCommand command)
         {
-            if (command.ActorId == _actor.Id && _actor.IsActive)
+            if (command.ActorId == _actor.Id)
                 StartActorFade(0f, 1f);
         }
 
         public void Execute(ActorFadeOutCommand command)
         {
-            if (command.ActorId == _actor.Id && _actor.IsActive)
+            if (command.ActorId == _actor.Id)
                 StartActorFade(1f, 0f);
         }
 
@@ -353,6 +359,7 @@ namespace Pal3.Game.Actor.Controllers
             int loopCount = -1,
             WaitUntilCanceled waiter = null)
         {
+            _pendingPose = null;
             _fieldMonsterOwnsWalk = false;
             _isFieldMonsterWalkPaused = false;
             _isScriptOwnedAction = _startingScriptOwnedAction &&
@@ -482,7 +489,9 @@ namespace Pal3.Game.Actor.Controllers
 
         internal virtual void DeActivate()
         {
+            _pendingPose = null;
             DisposeCurrentAction();
+            ClearEmoji();
             _fadeWaiter?.CancelWait();
             _fadeWaiter = null;
             _opacity = 1f;
@@ -611,6 +620,12 @@ namespace Pal3.Game.Actor.Controllers
             _rigidbody.detectCollisions = true;
         }
 
+        protected void SetShadowHeightOffset(float height)
+        {
+            if (!_shadow.IsNullOrDisposed())
+                _shadow.Transform.LocalPosition = new Vector3(0f, .07f + height, 0f);
+        }
+
         private void RenderShadow()
         {
             _shadow = GameEntityFactory.Create("Shadow",
@@ -618,38 +633,78 @@ namespace Pal3.Game.Actor.Controllers
             ITransform shadowTransform = _shadow.Transform;
             shadowTransform.LocalRotation = Quaternion.Euler(90f, 0f, 0f);
             shadowTransform.LocalScale = new Vector3(1.4f, 1.4f, 1f);
-            shadowTransform.LocalPosition = new Vector3(0f, 0.07f, 0f);
+            SetShadowHeightOffset(0f);
 
             _shadowSpriteRenderer = _shadow.AddComponent<SpriteRenderer>();
             _shadowSpriteRenderer.sprite = _resourceProvider.GetShadowSprite().NativeObject as Sprite;
             _shadowSpriteRenderer.color = new Color(0f, 0f, 0f, 0.6f * _opacity);
         }
 
+        protected virtual Vector3 GetEmojiAnchor() => new(0f, GetActorHeight(), 0f);
+
+        private void ClearEmoji()
+        {
+            if (_emojiRoutine != null)
+                StopCoroutine(_emojiRoutine);
+            _emojiRoutine = null;
+            _emojiWaiter?.CancelWait();
+            _emojiWaiter = null;
+            Canvas.preWillRenderCanvases -= PositionEmoji;
+            if (_emoji != null)
+            {
+                _emoji.gameObject.SetActive(false);
+                Destroy(_emoji.gameObject);
+            }
+            _emoji = null;
+        }
+
+        private void ShowEmoji(ActorEmojiType emojiType, bool waitForAnimation)
+        {
+            if (!_actor.IsActive || !ActorEmojiConstants.TextureInfo.ContainsKey(emojiType))
+                return;
+
+            ClearEmoji();
+            _emojiRoutine = StartCoroutine(ShowEmojiAnimationAsync(emojiType, waitForAnimation));
+        }
+
+        private void PositionEmoji()
+        {
+            var camera = ServiceLocator.Instance.Get<CameraManager>();
+            Vector3 head = transform.TransformPoint(GetEmojiAnchor());
+#if PAL3A
+            head.y += 1f.ToUnityDistance();
+#endif
+            if (_emojiType == ActorEmojiType.Sweat)
+                head.y -= 20f.ToUnityDistance();
+
+            // UIEmote::ComputePos aligns the bottom centre of a fixed-size frame to the head.
+            _emoji.enabled = camera.TryProjectToScreen(head, out Vector2 point);
+            if (!_emoji.enabled)
+                return;
+
+            Rect screen = camera.SceneOverlay.rect;
+            _emoji.rectTransform.sizeDelta = _emoji.sprite.rect.size * Mathf.Min(screen.width / 800f, screen.height / 600f);
+            _emoji.rectTransform.anchoredPosition = point;
+        }
+
         private IEnumerator ShowEmojiAnimationAsync(ActorEmojiType emojiType, bool waitForAnimation)
         {
-            if (!_actor.IsActive)
-                yield break;
-
-            // For some reason, there are 12 emoji types exist in the game script,
-            // but only 11 sprite sheet in the data folder (PAL3A has 12 but PAL3 has 11).
-            if (!Enum.IsDefined(typeof(ActorEmojiType), emojiType))
-                yield break;
-
             ISprite[] sprites = _resourceProvider.GetEmojiSprites(emojiType);
+            var overlay = ServiceLocator.Instance.Get<CameraManager>().SceneOverlay;
+            var image = new GameObject($"Emoji_{emojiType}", typeof(RectTransform), typeof(Image)).GetComponent<Image>();
+            image.rectTransform.SetParent(overlay, false);
+            image.rectTransform.SetAsFirstSibling();
+            image.rectTransform.anchorMin = image.rectTransform.anchorMax = Vector2.zero;
+            image.rectTransform.pivot = new Vector2(.5f, 0f);
+            image.raycastTarget = false;
+            _emoji = image;
+            _emojiType = emojiType;
+            Canvas.preWillRenderCanvases += PositionEmoji;
 
-            IGameEntity emojiGameEntity = GameEntityFactory.Create($"Emoji_{emojiType.ToString()}",
-                GameEntity, worldPositionStays: false);
-            emojiGameEntity.Transform.LocalScale = new Vector3(1.5f, 1.5f, 1.5f);
-            emojiGameEntity.Transform.LocalPosition = new Vector3(0f, GetActorHeight(), 0f);
-
-            AnimatedBillboardRenderer billboardRenderer = emojiGameEntity.AddComponent<AnimatedBillboardRenderer>();
-            billboardRenderer.Init(sprites, EMOJI_ANIMATION_FPS);
-
-            WaitUntilCanceled waiter = null;
             if (waitForAnimation)
             {
-                waiter = new WaitUntilCanceled();
-                Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
+                _emojiWaiter = new WaitUntilCanceled();
+                Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(_emojiWaiter));
             }
 
 #if PAL3
@@ -660,11 +715,21 @@ namespace Pal3.Game.Actor.Controllers
             }
 #endif
 
-            yield return billboardRenderer.PlayAnimationAsync(ActorEmojiConstants.AnimationLoopCountInfo[emojiType]);
+            object frame = CoroutineYieldInstruction.WaitForGameSeconds(1f / EMOJI_ANIMATION_FPS);
+            for (int loop = 0; loop < ActorEmojiConstants.AnimationLoopCountInfo[emojiType]; loop++)
+            {
+                foreach (ISprite sprite in sprites)
+                {
+                    image.sprite = (Sprite)sprite.NativeObject;
+                    yield return frame;
+                }
+            }
 
-            billboardRenderer.Destroy();
-            emojiGameEntity.Destroy();
-            waiter?.CancelWait();
+            if (ReferenceEquals(_emoji, image))
+            {
+                _emojiRoutine = null;
+                ClearEmoji();
+            }
         }
 
         public void Execute(ActorLoadActionCommand command)
@@ -692,42 +757,48 @@ namespace Pal3.Game.Actor.Controllers
 
         public void Execute(ActorPerformActionCommand command)
         {
-            if (command.ActorId == _actor.Id && command.LoopCount != 0)
+            if (command.ActorId != _actor.Id || command.LoopCount == 0)
+                return;
+
+            if (!_actor.IsActive)
             {
-                if (!_actor.IsActive && !_actor.IsMainActor())
-                {
-                    EngineLogger.LogError("Failed to perform action " +
-                                   $"since actor {command.ActorId} is inactive");
-                    return;
-                }
+                // Q01/1015 prepares the hero's loop before replacing the stand-in.
+                // No hidden role renders or owns an action waiter.
+                _pendingPose = _actor is GameActor { Info: { Type: ActorType.MainActor } } && command.LoopCount is -1 or -2
+                    ? (command.ActionName, command.LoopCount) : null;
+                return;
+            }
 
-#if PAL3A
-                // RoleShowAction does not activate a companion. An inactive role
-                // neither renders nor waits for a one-shot (Q04/3011, Wen Hui).
-                // Keep scripted loop and hold poses available for later activation.
-                if (!_actor.IsActive && command.LoopCount > 0)
-                    return;
-#endif
+            WaitUntilCanceled waiter = null;
+            if (command.LoopCount is > 0 or -2)
+            {
+                waiter = new WaitUntilCanceled();
+                Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
+            }
+            PerformScriptAction(command.ActionName, command.LoopCount, waiter);
+        }
 
-                // We can safely assume that when loop count > 0 or == -2 (1 time),
-                // the requested action will be played for finite times, which means
-                // it has to be triggered by the story script and we should wait for
-                // the action sequence to complete before executing next command.
-                WaitUntilCanceled waiter = null;
-                if (command.LoopCount is > 0 or -2)
-                {
-                    waiter = new WaitUntilCanceled();
-                    Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
-                }
-                _startingScriptOwnedAction = true;
-                try
-                {
-                    PerformAction(command.ActionName, true, command.LoopCount, waiter);
-                }
-                finally
-                {
-                    _startingScriptOwnedAction = false;
-                }
+        internal void ClearPendingPose() => _pendingPose = null;
+
+        internal void RestorePendingPose()
+        {
+            if (_pendingPose is not { } pose)
+                return;
+            _pendingPose = null;
+            if (_actor.HasAction(pose.Name))
+                PerformScriptAction(pose.Name, pose.Loops, null);
+        }
+
+        private void PerformScriptAction(string name, int loops, WaitUntilCanceled waiter)
+        {
+            _startingScriptOwnedAction = true;
+            try
+            {
+                PerformAction(name, true, loops, waiter);
+            }
+            finally
+            {
+                _startingScriptOwnedAction = false;
             }
         }
 
@@ -751,11 +822,20 @@ namespace Pal3.Game.Actor.Controllers
         }
 #endif
 
+        protected void ReturnToLoopingIdle()
+        {
+            // The idle itself may be a finite or hold action. Only an existing
+            // infinite loop can reuse the same animation without restarting.
+            PerformAction(_actor.GetIdleAction(), overwrite: CurrentActionLoopCount != -1);
+        }
+
         public void Execute(ActorStopActionAndStandCommand command)
         {
             if (_actor.Id != command.ActorId)
                 return;
-            PerformAction(_actor.GetIdleAction());
+            ClearPendingPose();
+            if (_actor.IsActive)
+                ReturnToLoopingIdle();
         }
 
         public void Execute(ActorEnablePlayerControlCommand command)
@@ -781,12 +861,10 @@ namespace Pal3.Game.Actor.Controllers
             if (GetRigidBody() is { } rigidbody)
             {
                 rigidbody.isKinematic = _isKinematic;
-#if PAL3
                 // A contact deferred during a long cutscene needs a fresh physics
                 // update. Sleeping bodies do not receive OnCollisionStay.
                 if (!_isKinematic && rigidbody.IsSleeping())
                     rigidbody.WakeUp();
-#endif
             }
         }
 
@@ -794,7 +872,7 @@ namespace Pal3.Game.Actor.Controllers
         {
             if (_actor.Id != command.ActorId)
                 return;
-            StartCoroutine(ShowEmojiAnimationAsync((ActorEmojiType)command.EmojiId, waitForAnimation: true));
+            ShowEmoji((ActorEmojiType)command.EmojiId, waitForAnimation: true);
         }
 
 #if PAL3A
@@ -802,7 +880,7 @@ namespace Pal3.Game.Actor.Controllers
         {
             if (_actor.Id != command.ActorId)
                 return;
-            StartCoroutine(ShowEmojiAnimationAsync((ActorEmojiType)command.EmojiId, waitForAnimation: false));
+            ShowEmoji((ActorEmojiType)command.EmojiId, waitForAnimation: false);
         }
 #endif
     }

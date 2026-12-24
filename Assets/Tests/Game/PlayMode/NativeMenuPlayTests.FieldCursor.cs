@@ -26,6 +26,114 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator TitleLoadConsumesOnlyTheSecondMousePressOnTheSameSpot()
+        {
+            yield return BootAndEnter();
+            var gameplay = Get<PlayerGamePlayManager>();
+            var mouse = CreateTestDevice<Mouse>();
+            try
+            {
+                Vector2 point = new(400, 300);
+                gameplay.RememberLoadClick(mouse, point, 1);
+                Assert.That(gameplay.ConsumeLoadDoubleClick(mouse, point + Vector2.one, 1.1), Is.True);
+                Assert.That(gameplay.ConsumeLoadDoubleClick(mouse, point, 1.15), Is.False);
+                gameplay.RememberLoadClick(mouse, point, 2);
+                Assert.That(gameplay.ConsumeLoadDoubleClick(mouse, point + Vector2.right * 50, 2.1), Is.False);
+                gameplay.RememberLoadClick(mouse, point, 3);
+                Assert.That(gameplay.ConsumeLoadDoubleClick(mouse, point, 4), Is.False);
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(mouse);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator VirtualInvestigationUsesTheFarSideOfThePointerBox()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q08", "qn08");
+            var target = scene.GetSceneObject(4);
+            var tile = new Vector2Int(3, 11);
+#elif PAL3A
+            var scene = SceneStorageLoad("q07", "n04y");
+            var target = scene.GetSceneObject(4);
+            var tile = new Vector2Int(8, 15);
+#endif
+            var player = scene.GetActorGameEntity(0);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, tile.x, tile.y));
+            var bounds = new Bounds(target.ObjectInfo.GameBoxBoundsMin.ToUnityPosition(), Vector3.zero);
+            bounds.Encapsulate(target.ObjectInfo.GameBoxBoundsMax.ToUnityPosition());
+            player.Transform.LookAt(new Vector3(bounds.center.x, player.Transform.Position.y, bounds.center.z));
+            yield return null;
+            Assert.That(PlayerGamePlayManager.PointerInteractionBounds(target), Is.EqualTo(bounds));
+            Assert.That(target.GetRendererBounds(), Is.EqualTo(bounds));
+
+            // Keep the exact same reach and facing while moving the box to the other floor.
+            var original = target.ObjectInfo;
+            var otherFloor = original;
+            otherFloor.LayerIndex = (byte)(1 - original.LayerIndex);
+            target.ObjectInfo = otherFloor;
+            try
+            {
+                Pal3.Instance.Execute(new PlayerInteractionRequest());
+                // Q07/2004 can finish on the next update, so check the runner in this frame.
+                Assert.That(Get<Script.ScriptManager>().CreateInteractionScriptWaiter(original.ScriptId), Is.Null);
+            }
+            finally
+            {
+                target.ObjectInfo = original;
+            }
+
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            for (int frame = 0; frame < 180; frame++)
+            {
+                if (Get<Script.ScriptManager>().CreateInteractionScriptWaiter(target.ObjectInfo.ScriptId) != null)
+                    yield break;
+                yield return null;
+            }
+            Assert.Fail("The interaction key did not start the investigation script.");
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator ForwardNpcTakesPriorityInsideVirtualInvestigationBox()
+        {
+            yield return BootAndEnter();
+#if PAL3
+            var scene = SceneStorageLoad("q08", "qn08");
+            var tile = new Vector2Int(3, 11);
+            const uint talk = 1306;
+#elif PAL3A
+            var scene = SceneStorageLoad("q07", "n04y");
+            var tile = new Vector2Int(8, 15);
+            const uint talk = 4026;
+#endif
+            var player = scene.GetActorGameEntity(0);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, tile.x, tile.y));
+            var npc = scene.GetActorGameEntity(11);
+            scene.GetActor(11).ChangeScriptId(talk);
+            npc.GetComponent<ActorController>().IsActive = true;
+            yield return null;
+
+            var box = scene.GetSceneObject(4);
+            var info = box.ObjectInfo;
+            Vector3 center = player.GetComponent<ActorActionController>().GetRendererBounds().center;
+            info.GameBoxBoundsMin = (center - Vector3.one).ToGameBoxPosition();
+            info.GameBoxBoundsMax = (center + Vector3.one).ToGameBoxPosition();
+            box.ObjectInfo = info;
+            Assert.That(box.GetRendererBounds().Contains(center), Is.True);
+            Assert.That(box.IsDirectlyInteractable(0f), Is.True);
+            npc.Transform.Position = player.Transform.Position + Vector3.forward;
+            player.Transform.Forward = Vector3.forward;
+            Physics.SyncTransforms();
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            var scripts = Get<Script.ScriptManager>();
+            Assert.That(scripts.CreateInteractionScriptWaiter(talk), Is.Not.Null);
+            Assert.That(scripts.CreateInteractionScriptWaiter(info.ScriptId), Is.Null);
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator FieldCursorTracksStationaryMouseWithoutStartingDialogue()
         {
@@ -255,6 +363,45 @@ namespace Pal3.Game.Tests
             finally
             {
                 InputSystem.RemoveDevice(keyboard);
+                InputSystem.RemoveDevice(mouse);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldCursorLoadReleaseCannotUpgradeTheNextGroundClickToRun()
+        {
+            yield return BootAndEnter();
+            yield return NpcPointerLoadScene();
+            using var world = new NpcPointerWorld(Get<SceneManager>().GetCurrentScene());
+            var mouse = CreateTestDevice<Mouse>();
+            try
+            {
+                Vector2 point = world.FrameLeft(NpcPointerOwnershipGround(world));
+                Vector2 row = point + Vector2.right * 60f;
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = row });
+                yield return null;
+                double time = Time.realtimeSinceStartupAsDouble;
+                Get<PlayerGamePlayManager>().RememberLoadClick(mouse, row, time - .04);
+                foreach (var position in new[] { row, point })
+                {
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = position, buttons = 1 }, time);
+                    InputSystem.QueueStateEvent(mouse, new MouseState { position = position }, time + .01);
+                    time += .02;
+                }
+                yield return null;
+                var movement = world.Player.GetComponent<ActorMovementController>();
+                var path = (Engine.Navigation.Path)Field(movement, "_currentPath");
+                Assert.That(path.MovementMode, Is.EqualTo(Core.Contract.Enums.MovementMode.Walk));
+
+                // The first real click must still start its own double click.
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point, buttons = 1 }, time);
+                InputSystem.QueueStateEvent(mouse, new MouseState { position = point }, time + .01);
+                yield return null;
+                path = (Engine.Navigation.Path)Field(movement, "_currentPath");
+                Assert.That(path.MovementMode, Is.EqualTo(Core.Contract.Enums.MovementMode.Run));
+            }
+            finally
+            {
                 InputSystem.RemoveDevice(mouse);
             }
         }
@@ -608,7 +755,166 @@ namespace Pal3.Game.Tests
             AssertQaAudioMuted();
         }
 
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldPickupsCanBeTakenFromTheNearestAisle()
+        {
+            yield return BootAndEnter();
+            var inventory = Get<GameSystems.Inventory.InventoryManager>();
+            foreach (var (city, room, id, x, y, item) in new[]
+            {
 #if PAL3
+                ("q05", "n14", 1, 6, 5, 6206),
+                ("q05", "n14a", 2, 6, 5, 6212),
+                ("q13", "n01a", 2, 5, 18, 6211),
+                ("q10", "q10", 9, 116, 131, 6401),
+#elif PAL3A
+                ("q01", "n01", 2, 13, 4, 6341),
+                ("q02", "hn05", 2, 11, 11, 6331),
+                ("q09", "bn02b", 2, 24, 6, 6406),
+                ("q04", "wnn08y", 4, 30, 9, 6422),
+#endif
+            })
+            {
+                var scene = SceneStorageLoad(city, room);
+                var target = scene.GetSceneObject(id);
+                var player = scene.GetActorGameEntity(0);
+                Vector3 origin = target.GetGameEntity().Transform.Position;
+                int before = inventory.GetQuantity(item);
+                Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, x, y));
+                player.Transform.LookAt(new Vector3(origin.x, player.Transform.Position.y, origin.z));
+                player.GetComponent<ActorActionController>().PerformAction("c01");
+                Physics.SyncTransforms();
+                yield return null;
+                Assert.That(player.GetComponent<ActorMovementController>().GetTilePosition(), Is.EqualTo(new Vector2Int(x, y)));
+                Assert.That(target.IsDirectlyInteractable(5.5f), Is.False);
+#if PAL3A
+                if (item == 6422)
+                {
+                    Assert.That(target.CanInteractNativeChest41FromPointer(scene, player), Is.True);
+                    player.Transform.Position += Vector3.right * 2f;
+                    Assert.That(target.CanInteractNativeChest41FromPointer(scene, player), Is.False);
+                    player.Transform.Position -= Vector3.right * 2f;
+                }
+#endif
+                Pal3.Instance.Execute(new PlayerInteractionRequest());
+                yield return Wait(() => !target.IsActivated, $"collect {item} in {city}/{room}");
+                Assert.That(inventory.GetQuantity(item), Is.EqualTo(before + 1), room);
+            }
+        }
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(180000)]
+        public IEnumerator FieldPickupPointerReachesTheConnectedAisleFromTheDoor()
+        {
+            yield return BootAndEnter();
+            var inventory = Get<GameSystems.Inventory.InventoryManager>();
+            foreach (var (city, room, id, x, y, item) in new[]
+            {
+                ("q09", "cn02b", 2, 16, 24, 6231),
+                ("q16", "n02c", 2, 18, 15, 6202),
+                ("q16", "n09", 4, 19, 35, 6230),
+            })
+            {
+                var scene = SceneStorageLoad(city, room);
+                var target = scene.GetSceneObject(id);
+                int before = inventory.GetQuantity(item);
+                FaceFieldObject(scene, id, x, y);
+                yield return null;
+                Vector2 point = FrameCursorObject(scene, id);
+                Assert.That(Get<PlayerGamePlayManager>().GetFieldCursor(point), Is.EqualTo(FieldCursor.Check));
+                yield return NpcPointerMouseClick(point);
+                yield return Wait(() => !Get<PlayerGamePlayManager>().IsApproachingNpcByPointer, room);
+                yield return null;
+                Assert.That(target.IsActivated, Is.False, room);
+                Assert.That(inventory.GetQuantity(item), Is.EqualTo(before + 1), room);
+            }
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator HeavenGateGuardCanTalkBesideHisSpear()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q10", "q10");
+            var player = scene.GetActorGameEntity(0);
+            var guard = scene.GetActorGameEntity(11);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 92, 220));
+            player.Transform.LookAt(guard.Transform.Position);
+            yield return null;
+            var controller = guard.GetComponent<ActorController>();
+            var center = player.GetComponent<ActorActionController>().GetRendererBounds().center;
+            Assert.That(controller.IsDirectlyInteractable(Vector3.Distance(center, controller.GetInteractionCenter())), Is.True);
+            Assert.That(controller.IsDirectlyInteractable(4.1f), Is.False);
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            Assert.That(Get<Script.ScriptManager>().CreateInteractionScriptWaiter(1009), Is.Not.Null);
+        }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator FieldInscriptionUsesTheVisibleBoxOnTheUpperPath()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("m18", "2");
+            var player = scene.GetActorGameEntity(0);
+            var stone = scene.GetSceneObject(10);
+            Pal3.Instance.Execute(new ActorSetNavLayerCommand(0, 1));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 128, 464));
+            Vector3 point = stone.GetRendererBounds().center;
+            player.Transform.LookAt(new Vector3(point.x, player.Transform.Position.y, point.z));
+            yield return null;
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            Assert.That(Get<Script.ScriptManager>().CreateInteractionScriptWaiter(1301), Is.Not.Null);
+        }
+#endif
+
+#if PAL3
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator YuzhouJadeCupCanBeCollectedAtTheTableAfterTakingThePill()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q01", "bn07");
+            var inventory = Get<GameSystems.Inventory.InventoryManager>();
+            var cup = scene.GetSceneObject(3);
+            var pill = scene.GetSceneObject(4);
+            Assert.That(inventory.GetQuantity(6005), Is.Zero);
+            Assert.That(pill.IsDirectlyInteractable(4.6f), Is.False);
+            FaceFieldObject(scene, 4, 15, 12);
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            yield return Wait(() => !pill.IsActivated, "take the nearby pill");
+            Assert.That(cup.IsActivated, Is.True);
+
+            FaceFieldObject(scene, 3, 21, 10);
+            Assert.That(Get<PlayerGamePlayManager>().CanReachFieldObject(cup, 1), Is.False);
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            yield return Wait(() => !cup.IsActivated, "take the jade cup from the right chair");
+            Assert.That(inventory.GetQuantity(6005), Is.EqualTo(1));
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            yield return null;
+            Assert.That(inventory.GetQuantity(6005), Is.EqualTo(1));
+            Assert.That(SceneStorageLoad("q01", "bn07").GetSceneObject(3).IsActivated, Is.False);
+        }
+
+        [UnityTest, Category("LocalGameData"), Timeout(120000)]
+        public IEnumerator YuzhouJadeCupPointerApproachesFromAcrossTheRoom()
+        {
+            yield return BootAndEnter();
+            var scene = SceneStorageLoad("q01", "bn07");
+            var inventory = Get<GameSystems.Inventory.InventoryManager>();
+            var cup = scene.GetSceneObject(3);
+            FaceFieldObject(scene, 3, 16, 17);
+            yield return null;
+            var player = scene.GetActorGameEntity(0);
+            Vector3 start = player.Transform.Position;
+            Pal3.Instance.Execute(new PlayerInteractionRequest());
+            yield return null;
+            Assert.That(inventory.GetQuantity(6005), Is.Zero);
+            Vector2 point = FrameCursorObject(scene, 3);
+            Assert.That(Get<PlayerGamePlayManager>().GetFieldCursor(point), Is.EqualTo(FieldCursor.Check));
+            yield return NpcPointerMouseClick(point);
+            yield return Wait(() => !cup.IsActivated, "click the hidden cup and approach the table");
+            Assert.That(Vector3.Distance(start, player.Transform.Position), Is.GreaterThan(1f));
+            Assert.That(inventory.GetQuantity(6005), Is.EqualTo(1));
+            Assert.That(scene.GetSceneObject(4).IsActivated, Is.True);
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(180000)]
         public IEnumerator FieldCursorSluiceOnlyRespondsFromTheUpperBank()
         {

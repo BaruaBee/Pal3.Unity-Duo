@@ -93,6 +93,31 @@ namespace Pal3.Game.Script.Patcher
                     positionInScript, codepage, command, out fixedCommand))
                 return true;
 
+            // Penglai stages the boat offshore under the curtain. A long loading frame can
+            // expire the 0.2 s timer before the next movement tick, so finish staging on
+            // the first tick. The visible 8 s trip still starts after the original wait.
+            if (scriptType == PalScriptType.Scene && scriptId == 1601 &&
+                string.Equals(scriptFile, "m06.sce", StringComparison.OrdinalIgnoreCase) &&
+                command is SceneMoveObjectCommand
+                {
+                    ObjectId: 10, GameBoxXOffset: -500f, GameBoxYOffset: 0f, GameBoxZOffset: 0f, Duration: .1f
+                } boat)
+            {
+                fixedCommand = new SceneMoveObjectCommand(boat.ObjectId, boat.GameBoxXOffset,
+                    boat.GameBoxYOffset, boat.GameBoxZOffset, 0f);
+                return true;
+            }
+
+            if (scriptType == PalScriptType.Scene && scriptId == 1002 &&
+                string.Equals(scriptFile, "m25.sce", StringComparison.OrdinalIgnoreCase) &&
+                command is DialogueRenderTextCommand line &&
+                line.DialogueText.Contains("选择象现在这样", StringComparison.Ordinal))
+            {
+                fixedCommand = new DialogueRenderTextCommand(
+                    line.DialogueText.Replace("选择象现在这样", "选择像现在这样", StringComparison.Ordinal));
+                return true;
+            }
+
             // M24 first stores the other sword as a plot item. Only the subsequent
             // equipment grant (6602/6603) should announce the player's choice.
             if (scriptType == PalScriptType.Scene &&

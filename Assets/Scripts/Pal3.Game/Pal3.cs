@@ -45,6 +45,7 @@ namespace Pal3.Game
     using Input;
     using IngameDebugConsole;
     using Rendering.Toon;
+    using Rendering.Water;
     using Scene;
     using Script;
     using Script.Patcher;
@@ -190,6 +191,7 @@ namespace Pal3.Game
 
         private IDisposable[] _allDisposableServices;
         private ToonCameraLighting _toonCameraLighting;
+        private WaterReflectionController _waterReflectionController;
         private bool _wasCameraSuspendedByPause;
 
         private void OnEnable()
@@ -319,7 +321,8 @@ namespace Pal3.Game
                     videoPlayerCanvas,
                     videoPlayer,
                     _gameSettings.Progress.MarkMovie,
-                    menuFont)
+                    menuFont,
+                    _gameSettings)
             );
 
             ServiceLocator.Instance.Register(_audioManager =
@@ -354,8 +357,15 @@ namespace Pal3.Game
             Func<Texture2D> snowTextureSource = null;
 #endif
             ServiceLocator.Instance.Register(_postProcessManager =
-                new PostProcessManager(postProcessProfile, mainCamera, _gameSettings, snowTextureSource)
+                new PostProcessManager(postProcessProfile, mainCamera, snowTextureSource)
             );
+
+            // Bind after post-processing has installed the camera's distortion component.
+            if (_toonCameraLighting != null)
+            {
+                _waterReflectionController = WaterReflectionController.Attach(mainCamera, _gameSettings);
+                _waterReflectionController.BindSceneManager(_sceneManager);
+            }
 
             ServiceLocator.Instance.Register(_effectManager =
                 new EffectManager(_gameResourceProvider, _sceneManager)
@@ -530,7 +540,8 @@ namespace Pal3.Game
                     noteCanvasGroup,
                     noteText,
                     debugInfo,
-                    _gameResourceProvider)
+                    _gameResourceProvider,
+                    IsMiniGameActive)
             );
 
             ServiceLocator.Instance.Register(_dialogueManager =
@@ -689,6 +700,16 @@ namespace Pal3.Game
 #if PAL3
             _sailingMiniGame?.ClearHeldInputs();
 #endif
+        }
+
+        private bool IsMiniGameActive()
+        {
+#if PAL3
+            if (_sailingMiniGame?.IsRunning == true || _sceneChallenges?.IsActive == true ||
+                _saveManager?.IsTitleReplayActive == true || _mainMenu?.IsPawnshopOpen == true)
+                return true;
+#endif
+            return _miniGameHost?.Current != null;
         }
 
         private void OnApplicationQuit() => _saveManager?.FlushAutoSave();
@@ -964,14 +985,25 @@ namespace Pal3.Game
 
         private void RefreshSceneWeapon(int actorId)
         {
-            _sceneManager.GetCurrentScene()?.GetActorGameEntity(actorId)?
-                .GetComponent<VertexAnimationActorActionController>()?.RefreshWeapon();
+            var scene = _sceneManager.GetCurrentScene();
+            if (scene == null)
+                return;
+
+            // A story stand-in can be performing a looping weapon pose
+            // while the party member who owns the equipment is hidden.
+            foreach (var actor in scene.GetAllActors().Values)
+            {
+                if (actor.WeaponActorId == actorId)
+                    scene.GetActorGameEntity(actor.Id)?.GetComponent<VertexAnimationActorActionController>()?.RefreshWeapon();
+            }
         }
 
         private void OnLowMemory()
         {
             _renderingSettingsManager?.Upscaling.TrimSpatialContexts();
+            _waterReflectionController?.HandleLowMemory();
             _battleManager?.ReleaseScenePreloads();
+            Scene.Details.ScenePackStore.TrimCurrent();
             _gameResourceProvider?.ReleaseReloadableCaches();
             _sceneManager?.RequestMemoryPressureCollection();
         }
@@ -996,6 +1028,11 @@ namespace Pal3.Game
                     _playerActorManager.LeaderSelected -= OnLeaderSelected;
                 if (_toonCameraLighting != null)
                     _toonCameraLighting.Detach();
+                if (_waterReflectionController != null)
+                {
+                    _waterReflectionController.Detach();
+                    _waterReflectionController = null;
+                }
                 if (_gameSettings != null)
                 {
                     _gameSettings.OnGameSettingsChanged -= OnGameSettingsChanged;

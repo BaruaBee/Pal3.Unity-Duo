@@ -17,6 +17,14 @@ namespace Pal3.BattleEditor
         private bool WorldSelectionOpen => _presenter.Page is BattleHudPage.Targets or BattleHudPage.Protection ||
             _presenter.Page == BattleHudPage.Ai && _presenter.AllowToolAiEditing;
 
+        private bool MouseCanConfirmInViewport => SelectingAll || _presenter.Page == BattleHudPage.Targets &&
+            _presenter.Command.Action == BattleAction.Attack && _presenter.Target != null;
+
+        private bool SelectingAll => _presenter.Page == BattleHudPage.Targets && _presenter.Target != null &&
+            _presenter.Range is BattleTargetRange.OwnAll or BattleTargetRange.OpponentAll;
+
+        private bool TouchCanConfirmAllies => SelectingAll && _presenter.Range == BattleTargetRange.OwnAll;
+
         private bool TouchCanConfirmFocusedOpponent => _presenter.Page == BattleHudPage.Targets &&
             _presenter.Target != null && _presenter.Range is
                 BattleTargetRange.OpponentSingle or BattleTargetRange.OpponentRow or
@@ -46,7 +54,7 @@ namespace Pal3.BattleEditor
                 Vector2 center = control.Rect.center;
                 _focusPositions.Add((control.Id, center.x, center.y));
             }
-            if (WorldSelectionOpen)
+            if (WorldSelectionOpen && _presenter.Page != BattleHudPage.Protection)
             {
                 foreach (var entry in WorldSelectionActors())
                 {

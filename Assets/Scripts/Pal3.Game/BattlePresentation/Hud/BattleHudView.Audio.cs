@@ -6,6 +6,7 @@
 namespace Pal3.BattleEditor
 {
     using System;
+    using System.Linq;
     using Battle.Presentation;
 
     public sealed partial class BattleHudView
@@ -18,22 +19,27 @@ namespace Pal3.BattleEditor
             }
         }
 
+        private bool IsDeniedAbility(string control) =>
+            AbilityMenuOpen && control?.StartsWith("ability:", StringComparison.Ordinal) == true &&
+            _presenter.Abilities().Any(row => row.ControlId == control && row.Denied != null);
+
         private void PlayInputSounds(BattleHudIntent intent, BattleHudPage previousPage, string previousController,
             string previousFocus, int previousCategory, bool accepted)
         {
-            if (!accepted && _presenter.ActivatedControl != null && _presenter.Message != null)
+            string control = intent.ControlId ?? previousFocus;
+            if (!accepted && (_presenter.ActivatedControl != null && _presenter.Message != null ||
+                intent.Kind == BattleHudIntentKind.Confirm && IsDeniedAbility(control)))
             {
                 PlayMenuSound("wa004");
                 return;
             }
             bool activate = accepted && intent.Kind is BattleHudIntentKind.Confirm or BattleHudIntentKind.PointerUp;
-            string control = intent.ControlId ?? previousFocus;
             bool categoryChanged = previousPage is BattleHudPage.Magic or BattleHudPage.Items && previousCategory != _presenter.Category;
             if (activate)
             {
                 if (control?.StartsWith("ability:", StringComparison.Ordinal) == true)
                     PlayMenuSound("wa002");
-                else if (previousPage is BattleHudPage.Commands or BattleHudPage.Formation or BattleHudPage.Ai ||
+                else if (previousPage is BattleHudPage.Commands or BattleHudPage.Formation or BattleHudPage.Ai or BattleHudPage.Protection ||
                     control?.StartsWith("category:", StringComparison.Ordinal) == true)
                     PlayMenuSound("wa001");
             }

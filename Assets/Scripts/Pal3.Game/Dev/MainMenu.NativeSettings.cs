@@ -26,8 +26,10 @@ namespace Pal3.Game.Dev
     {
         private enum SettingsCategory
         {
-            Graphics, Audio, Controls, Game, Data
+            Graphics, Audio, Controls, Game, Data, Plugins
         }
+
+        private static readonly string[] SettingsCategories = { "画面", "声音", "操作", "游戏", "数据与存档", "插件管理" };
 
         private static readonly Color SettingsTextColor = NativeMenuView.DefaultTextColor;
         private static readonly Color SettingsValueText = NativeMenuView.DefaultTextColor;
@@ -41,7 +43,6 @@ namespace Pal3.Game.Dev
         private TextMeshProUGUI _settingsRuntimeLabel;
         private Button _settingsUpscalingButton;
         private float _settingsRow;
-        private readonly bool _settingsInitialToon;
         private readonly Language _settingsInitialLanguage;
         private bool _settingsSaveBrowser;
         private Action _settingsReadReturn;
@@ -52,11 +53,10 @@ namespace Pal3.Game.Dev
         {
             BeginSettingsFrame();
             DrawSettingsCategories();
-            string pending = _settingsInitialToon != _gameSettings.ToonRendering || _settingsInitialLanguage != _gameSettings.Language ||
+            string pending = _gameSettings.EnhancedGraphicsActive != _gameSettings.ToonRendering || _settingsInitialLanguage != _gameSettings.Language ||
                 _gameSettings.HasPendingGameDataFolderChange() ? "部分选项将在重新启动后生效" : "即时生效 · 关闭时保存";
             SettingsText("Settings save status", pending, new Rect(190, 69, 470, 20), 11, SettingsMuted);
-            string[] categories = { "画面", "声音", "操作", "游戏", "数据与存档" };
-            SettingsText("Settings section", categories[(int)_settingsCategory], new Rect(236, 138, 470, 26), 19);
+            SettingsText("Settings section", SettingsCategories[(int)_settingsCategory], new Rect(236, 138, 236, 26), 19);
             _settingsRow = 180;
             switch (_settingsCategory)
             {
@@ -75,23 +75,31 @@ namespace Pal3.Game.Dev
                 case SettingsCategory.Data:
                     DrawSettingsData();
                     break;
+                case SettingsCategory.Plugins:
+                    DrawScenePacks();
+                    break;
             }
             Button focus = _nativeView.Selectables.OfType<Button>().FirstOrDefault(button => _settingsFocus != null && (button.name == _settingsFocus || button.name.StartsWith(_settingsFocus + "：", StringComparison.Ordinal)));
-            NativeComplete(focus ?? _nativeView.Selectables.OfType<Button>().First(button => button.name == categories[(int)_settingsCategory]));
+            NativeComplete(focus ?? _nativeView.Selectables.OfType<Button>().First(button => button.name == SettingsCategories[(int)_settingsCategory]));
             _settingsFocus = null;
         }
 
         private void DrawSettingsCategories()
         {
-            string[] categories = { "画面", "声音", "操作", "游戏", "数据与存档" };
-            string[] descriptions = { "显示 · 清晰度 · 光影", "音乐 · 音效", "视角 · 按键提示", "自动战斗 · 文字版本", "游戏资源 · 存档读取" };
-            for (int i = 0; i < categories.Length; i++)
+            string[] descriptions = { "显示 · 清晰度 · 光影", "音乐 · 音效", "视角 · 按键提示", "自动战斗 · 文字版本", "游戏资源 · 存档读取", "导入 · 启停 · 卸载" };
+            int count = Scene.Details.ScenePackStore.Current.HasCapabilities ? SettingsCategories.Length : (int)SettingsCategory.Plugins;
+            if ((int)_settingsCategory >= count)
+            {
+                _settingsCategory = SettingsCategory.Graphics;
+                _settingsFocus = null;
+            }
+            for (int i = 0; i < count; i++)
             {
                 var category = (SettingsCategory)i;
-                Button button = SettingsButton(categories[i], new Rect(52, 148 + i * 66, 144, 56), () =>
+                Button button = SettingsButton(SettingsCategories[i], new Rect(52, 148 + i * 66, 144, 56), () =>
                 {
                     _settingsCategory = category;
-                    _settingsFocus = categories[(int)category];
+                    _settingsFocus = SettingsCategories[(int)category];
                     ShowNativeSettingsPage();
                 }, selected: category == _settingsCategory);
                 var categoryText = button.GetComponentInChildren<TextMeshProUGUI>();
@@ -192,10 +200,11 @@ namespace Pal3.Game.Dev
         private float SettingsRow(string title, string hint)
         {
             float y = _settingsRow;
-            _settingsRow += 52;
+            const float rowHeight = 52;
+            _settingsRow += rowHeight;
             SettingsText(title + " label", title, new Rect(236, y + 6, 300, 22), 16);
             SettingsText(title + " hint", hint, new Rect(236, y + 30, 300, 16), 11, SettingsMuted);
-            SettingsFill(title + " separator", new Rect(236, y + 51, 512, 1), SettingsSeparator);
+            SettingsFill(title + " separator", new Rect(236, y + rowHeight - 1, 512, 1), SettingsSeparator);
             return y;
         }
 
@@ -269,29 +278,33 @@ namespace Pal3.Game.Dev
                 _settingsFocus = "显示与清晰度";
                 ShowNativeSettingsPage();
             }, selected: !_settingsEffects);
-            SettingsButton("光影与特效", new Rect(498, 174, 250, 32), () =>
+            SettingsButton("视觉效果", new Rect(498, 174, 250, 32), () =>
             {
                 _settingsEffects = true;
-                _settingsFocus = "光影与特效";
+                _settingsFocus = "视觉效果";
                 ShowNativeSettingsPage();
             }, selected: _settingsEffects);
             _settingsRow = 214;
             if (_settingsEffects)
             {
-                SettingsToggle("卡通与实时光影", "重新启动后生效", () => _gameSettings.ToonRendering, v => _gameSettings.ToonRendering = v, rebuild: true);
-                bool enabled = _gameSettings.ToonRendering;
-                SettingsToggle("环境光遮蔽", enabled ? "使用 GTAO 加深墙角和物体接触处的阴影" : "需先开启卡通与实时光影", () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v, enabled);
-                SettingsToggle("角色光照", "跟随场景光线明暗变化", () => _gameSettings.ToonCharacterLighting, v => _gameSettings.ToonCharacterLighting = v, enabled);
-                SettingsToggle("增强夜景火光", "加强灯笼与火焰照明", () => _gameSettings.ToonNightFireBoost, v => _gameSettings.ToonNightFireBoost = v, enabled);
-                SettingsToggle("火光投影", "动态阴影的运行开销较高", () => _gameSettings.ToonFireShadows, v => _gameSettings.ToonFireShadows = v, enabled);
-                SettingsToggle("泛光", "为明亮光源添加柔和光晕", () => _gameSettings.BloomEnabled, v => _gameSettings.BloomEnabled = v);
+                float y = SettingsRow("画面效果", "切换原版与增强版后，重启游戏生效");
+                SettingsCycleButton("画面效果", new Rect(574, y + 8, 174, 34),
+                    () => _gameSettings.ToonRendering ? "增强版" : "原版",
+                    () => _gameSettings.ToonRendering = !_gameSettings.ToonRendering, rebuild: true);
+                if (_gameSettings.ToonRendering)
+                {
+                    SettingsToggle("环境光遮蔽", "加深墙角和物体接触处的阴影", () => _gameSettings.ToonContactShadows, v => _gameSettings.ToonContactShadows = v);
+                    SettingsToggle("高级水面", "为水平水面启用波纹、折射和实时倒影", () => _gameSettings.ToonWaterReflection, v => _gameSettings.ToonWaterReflection = v);
+                    SettingsToggle("火光投影", "动态阴影的运行开销较高", () => _gameSettings.ToonFireShadows, v => _gameSettings.ToonFireShadows = v);
+                }
+
                 return;
             }
             var upscaling = SettingsUpscaling;
             bool unavailable = !string.IsNullOrEmpty(upscaling.UnavailableReason(_gameSettings.Upscaling));
             UpscalingMethod displayedMethod = unavailable ? upscaling.EffectiveMethod : _gameSettings.Upscaling;
             _settingsUpscalingButton = SettingsValue("超分辨率", unavailable ? "已切换至当前设备可用的方案" : "仅列出当前设备支持的方案",
-                upscaling.IsReady ? UpscalingPolicy.Label(displayedMethod) : "正在检测设备", ShowSettingsUpscalers);
+                upscaling.IsReady ? UpscalingPolicy.Label(displayedMethod) : "正在检测设备", () => ShowSettingsUpscalers(upscaling));
             if (_gameSettings.Upscaling != UpscalingMethod.Native)
             {
                 bool adaptive = _displaySettings.Capabilities.Platform == DisplayPlatformKind.Android &&
@@ -329,15 +342,13 @@ namespace Pal3.Game.Dev
             _ => "自定义",
         };
 
-        private void ShowSettingsUpscalers()
+        private void ShowSettingsUpscalers(UpscalingController upscaling)
         {
             ShowSettingsChoices("超分辨率", UpscalingPolicy.Methods
-                .Where(method => string.IsNullOrEmpty(SettingsUpscaling.UnavailableReason(method)))
+                .Where(method => string.IsNullOrEmpty(upscaling.UnavailableReason(method)))
                 .Select(method => (UpscalingPolicy.Label(method), (Action)(() => _gameSettings.Upscaling = method), string.Empty)).ToArray());
             if (_displaySettings.Capabilities.Platform == DisplayPlatformKind.Android)
                 SettingsText("Scaling hint", "持续战斗建议使用普通缩放。动态清晰度可随帧率调整。", new Rect(112, 488, 576, 18), 12, SettingsMuted);
-            if (_displaySettings.Capabilities.Platform == DisplayPlatformKind.IOS)
-                SettingsText("MetalFX hint", "时域重建耗电较高。高帧率建议使用普通缩放。", new Rect(112, 488, 576, 18), 12, SettingsMuted);
         }
 
         private void RefreshSettingsUpscalingValue()
@@ -513,7 +524,7 @@ namespace Pal3.Game.Dev
                 _settingsSaveBrowser = true;
                 ShowNativeSaveSlots(load: true);
             });
-            SettingsText("Data separation", "资源目录与存档读取相互独立，不会清除已有存档。", new Rect(236, 486, 512, 36), 12, SettingsMuted);
+            SettingsText("Data separation", "资源目录、存档与插件各自独立。", new Rect(236, 517, 512, 30), 12, SettingsMuted);
         }
     }
 }

@@ -14,7 +14,6 @@ namespace Pal3.Game.Tests
     using Effect.PostProcessing;
     using Engine.Services;
     using NUnit.Framework;
-    using Settings;
     using UnityEngine;
     using Camera = UnityEngine.Camera;
     using UnityEngine.Rendering;
@@ -41,8 +40,6 @@ namespace Pal3.Game.Tests
             var clock = GameTimeProvider.Instance;
             Func<bool> pause = clock.PauseRequested;
             var profile = UnityEngine.Object.Instantiate(Resources.Load<VolumeProfile>("PostProcessing/Post-processing Profile"));
-            using var settings = new GameSettings(new InMemoryKeyValueStore());
-            settings.BloomEnabled = false;
             PostProcessManager manager = null;
 #if PAL3
             Effect.Runtime.EffectResources snowResources = null;
@@ -51,10 +48,13 @@ namespace Pal3.Game.Tests
             {
 #if PAL3
                 snowResources = SnowParticlesPlayTests.OpenResources();
-                manager = new PostProcessManager(profile, camera, settings, () => snowResources.Texture("effect\\snow.tga"));
+                manager = new PostProcessManager(profile, camera, () => snowResources.Texture("effect\\snow.tga"));
 #elif PAL3A
-                manager = new PostProcessManager(profile, camera, settings);
+                manager = new PostProcessManager(profile, camera);
 #endif
+                Assert.That(profile.TryGet<Bloom>(out _), Is.False);
+                Assert.That(camera.allowHDR, Is.False);
+                Assert.That(camera.GetUniversalAdditionalCameraData().renderPostProcessing, Is.False);
                 foreach (float advance in new[] { 0f, 15.5786276f, 120f, 3600f })
                 {
                     clock.PauseRequested = () => false;
@@ -160,16 +160,8 @@ namespace Pal3.Game.Tests
                     manager.Execute(new EffectSetScreenEffectCommand(-1));
                     yield return null;
                     Assert.That(Read(target), Is.EqualTo(neutral), "Clearing screen effects restores the neutral render");
-                    material.SetColor("_BaseColor", Color.white * 5);
-                    yield return null;
-                    Color32[] withoutBloom = Read(target);
-                    settings.BloomEnabled = true;
-                    manager.Execute(new Command.Extensions.SettingChangedNotification(nameof(GameSettings.BloomEnabled)));
-                    yield return null;
-                    Assert.That(camera.allowHDR, Is.True);
-                    Color32[] withBloom = Read(target, "bloom");
-                    Assert.That(withBloom.Where((pixel, i) => pixel.r != withoutBloom[i].r || pixel.g != withoutBloom[i].g || pixel.b != withoutBloom[i].b).Count(),
-                        Is.GreaterThan(100), "Bloom setting changes rendered pixels");
+                    Assert.That(camera.allowHDR, Is.False);
+                    Assert.That(manager.RequiresPostProcessing, Is.False);
                 }
                 finally
                 {

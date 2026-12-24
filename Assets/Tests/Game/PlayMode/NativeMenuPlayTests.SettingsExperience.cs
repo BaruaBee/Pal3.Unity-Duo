@@ -5,6 +5,7 @@
 
 namespace Pal3.Game.Tests
 {
+    using System;
     using System.Collections;
     using System.Linq;
     using BattleEditor;
@@ -33,15 +34,55 @@ namespace Pal3.Game.Tests
             Assert.That(MainMenu.VSyncValue(configurable, preference, applied), Is.EqualTo(expected));
         }
 
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator IosUpscalingMenuExcludesBothMetalFXMethods()
+        {
+            yield return BootAndEnter();
+            var menu = Get<MainMenu>();
+            var settings = Get<GameSettings>();
+            var live = Get<RenderingSettingsManager>().Upscaling;
+            var previousMethod = settings.Upscaling;
+            try
+            {
+                // Both controllers share the current URP pipeline. Keep its active method and scale in sync.
+                settings.Upscaling = UpscalingMethod.Basic;
+                live.Update();
+                using var ios = new GameSettings(new Core.Utilities.InMemoryKeyValueStore(), "", "", RuntimePlatform.IPhonePlayer);
+                ios.InitOrLoadSettings();
+                ios.UpscalingQuality = settings.UpscalingQuality;
+                ios.ResolutionScale = settings.ResolutionScale;
+                using var upscaling = new UpscalingController(ios, UniversalRenderPipeline.asset);
+                upscaling.Update();
+                Assert.That(upscaling.IsReady, Is.True);
+                Assert.That(upscaling.EffectiveMethod, Is.EqualTo(UpscalingMethod.Basic));
+
+                menu.ShowMenu();
+                Call(menu, "ShowSettingsUpscalers", upscaling);
+                var labels = View().Content.GetComponentsInChildren<Button>().Select(button => button.name).ToArray();
+                CollectionAssert.Contains(labels, UpscalingPolicy.Label(UpscalingMethod.Native));
+                CollectionAssert.Contains(labels, UpscalingPolicy.Label(UpscalingMethod.Basic));
+                foreach (var method in new[] { UpscalingMethod.MetalFXTemporal, UpscalingMethod.MetalFXSpatial })
+                {
+                    Assert.That(upscaling.UnavailableReason(method), Is.EqualTo("当前平台暂不提供此方案"), method.ToString());
+                    CollectionAssert.DoesNotContain(labels, UpscalingPolicy.Label(method));
+                }
+            }
+            finally
+            {
+                settings.Upscaling = previousMethod;
+                live.Update();
+                menu.HideMenu();
+            }
+        }
+
         [UnityTest, Category("LocalGameData"), Timeout(300000)]
-        public IEnumerator UpscalingCoordinatesLiveBloomAndStoryFiltersWithRenderedCameraData()
+        public IEnumerator UpscalingCoordinatesStoryFiltersWithRenderedCameraData()
         {
             yield return BootAndEnter();
             var settings = Get<GameSettings>();
             var rendering = Get<RenderingSettingsManager>();
             var effects = Get<Effect.PostProcessing.PostProcessManager>();
             var previousMethod = settings.Upscaling;
-            bool previousBloom = settings.BloomEnabled;
             int previousEffect = effects.GetCurrentAppliedEffectMode();
             var camera = UnityEngine.Camera.main;
             var previousTarget = camera.targetTexture;
@@ -55,18 +96,17 @@ namespace Pal3.Game.Tests
                     if (!string.IsNullOrEmpty(rendering.Upscaling.UnavailableReason(method)))
                         continue;
                     settings.Upscaling = method;
-                    foreach (var state in new[] { (Bloom: false, Filter: -1), (Bloom: true, Filter: -1),
-                        (Bloom: false, Filter: 1), (Bloom: false, Filter: -1) })
+                    foreach (int filter in new[] { -1, 1, -1 })
                     {
-                        settings.BloomEnabled = state.Bloom;
-                        Pal3.Instance.Execute(new EffectSetScreenEffectCommand(state.Filter));
+                        Pal3.Instance.Execute(new EffectSetScreenEffectCommand(filter));
                         yield return null;
                         yield return null;
-                        bool expected = UpscalingPolicy.RequiresPostProcessing(rendering.Upscaling.EffectiveMethod) || state.Bloom || state.Filter == 1;
+                        Assert.That(camera.allowHDR, Is.False, method + " main camera HDR");
+                        bool expected = UpscalingPolicy.RequiresPostProcessing(rendering.Upscaling.EffectiveMethod) || filter == 1;
                         Assert.That(camera.GetUniversalAdditionalCameraData().renderPostProcessing, Is.EqualTo(expected), method + " live camera flag");
                         Assert.That((bool)Field(rendering.Upscaling, "_postProcessingObserved"), Is.EqualTo(expected), method + " submitted camera data");
                         Assert.That(rendering.Upscaling.Status(), Does.Contain("→"), method.ToString());
-                        Debug.Log($"[UpscalingQA] Post {method} bloom={state.Bloom} filter={state.Filter} submitted={expected}");
+                        Debug.Log($"[UpscalingQA] Post {method} filter={filter} submitted={expected}");
                     }
                 }
             }
@@ -75,7 +115,6 @@ namespace Pal3.Game.Tests
                 camera.targetTexture = previousTarget;
                 UnityEngine.Object.Destroy(target);
                 settings.Upscaling = previousMethod;
-                settings.BloomEnabled = previousBloom;
                 Pal3.Instance.Execute(new EffectSetScreenEffectCommand(previousEffect));
             }
         }
@@ -671,23 +710,36 @@ namespace Pal3.Game.Tests
                 Assert.That(settings.IsAutomaticCombatEnabled, Is.True, "Disabling battles must retain the automatic battle preference.");
                 yield return CaptureSettingsNativeFrame(new Vector2Int(1280, 720), "SettingsExperience-Game");
                 yield return Activate(ButtonFor("画面"), "touch");
-                yield return Activate(ButtonFor("光影与特效"), "pad");
+                yield return Activate(ButtonFor("视觉效果"), "pad");
                 settings.ToonRendering = true;
                 Call(menu, "ShowNativeSettings");
                 yield return Activate(ButtonFor("环境光遮蔽：" + (contact ? "开启" : "关闭")), "pad");
                 Assert.That(settings.ToonContactShadows, Is.EqualTo(!contact));
                 yield return Activate(ButtonFor("环境光遮蔽：" + (contact ? "关闭" : "开启")), "mouse");
                 Assert.That(settings.ToonContactShadows, Is.EqualTo(contact));
-                yield return Activate(ButtonFor("卡通与实时光影：开启"), "pad");
+                AssertVisibleControlsFit(View(), "视觉效果");
+                yield return CaptureSettingsNativeFrame(captureSize, "Graphics-Enhanced");
+                string[] effects = { "环境光遮蔽", "高级水面", "火光投影" };
+                bool HasEffect(string title) => View().Content.GetComponentsInChildren<Button>()
+                    .Any(button => button.name.StartsWith(title + "：", StringComparison.Ordinal));
+                Assert.That(effects.All(HasEffect), Is.True);
+                Assert.That(HasEffect("泛光") || HasEffect("角色光照") || HasEffect("增强夜景火光"), Is.False);
+                yield return Activate(ButtonFor("画面效果：增强版"), "pad");
                 Assert.That(settings.ToonRendering, Is.False);
-                Assert.That(View().Content.GetComponentsInChildren<Button>().Single(button => button.name == "环境光遮蔽：" + (settings.ToonContactShadows ? "开启" : "关闭")).interactable, Is.False);
+                Assert.That(effects.Any(HasEffect), Is.False);
                 Assert.That(settings.ToonContactShadows, Is.EqualTo(contact));
+                yield return CaptureSettingsNativeFrame(captureSize, "Graphics-Original");
+                yield return Activate(ButtonFor("画面效果：原版"), "touch");
+                Assert.That(settings.ToonRendering, Is.True);
+                Assert.That(effects.All(HasEffect), Is.True);
+                Assert.That(ButtonFor("环境光遮蔽：" + (contact ? "开启" : "关闭")).interactable, Is.True);
                 yield return Activate(ButtonFor("显示与清晰度"), "pad");
                 yield return CaptureSettingsNativeFrame(new Vector2Int(1280, 720), "SettingsExperience-Display");
                 yield return Activate(ButtonFor("声音"), "touch");
                 Assert.That(View().Selectables.OfType<Slider>().Count(), Is.EqualTo(2));
                 yield return CaptureSettingsNativeFrame(captureSize, "SettingsExperience-Audio");
                 yield return Activate(ButtonFor("数据与存档"), "mouse");
+                yield return CaptureSettingsNativeFrame(captureSize, "SettingsExperience-Data");
                 yield return Activate(ButtonFor("原版存档：读取／导入存档"), "pad");
                 View().Back();
                 yield return null;

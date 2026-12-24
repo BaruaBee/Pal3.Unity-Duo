@@ -107,6 +107,7 @@ namespace Pal3.Game.GamePlay
             _physicsManager = Requires.IsNotNull(physicsManager, nameof(physicsManager));
 
             _inputActions.Gameplay.OnTap.performed += OnTapPerformed;
+            _inputActions.Gameplay.OnTap.canceled += OnTapCanceled;
             _inputActions.Gameplay.OnMove.performed += OnMovePerformed;
             _inputActions.Gameplay.OnDoubleTap.performed += OnDoubleTapPerformed;
             _inputActions.Gameplay.PortalTo.performed += PortalToPerformed;
@@ -126,6 +127,7 @@ namespace Pal3.Game.GamePlay
             CancelSavingPointApproach();
             ResetFieldItemPresentation();
             _inputActions.Gameplay.OnTap.performed -= OnTapPerformed;
+            _inputActions.Gameplay.OnTap.canceled -= OnTapCanceled;
             _inputActions.Gameplay.OnMove.performed -= OnMovePerformed;
             _inputActions.Gameplay.OnDoubleTap.performed -= OnDoubleTapPerformed;
             _inputActions.Gameplay.PortalTo.performed -= PortalToPerformed;
@@ -154,6 +156,12 @@ namespace Pal3.Game.GamePlay
                 isPlayerInControl = !IsApproachingSavingPoint;
                 if (isPlayerInControl)
                 {
+                    // A script may have moved the player or enabled an area underfoot.
+                    // Refresh only jump prompts, without triggering doors or scripts again.
+                    if (_sceneManager.GetCurrentScene() is { JumpAreaRefreshPending: true } scene)
+                        scene.UpdateJumpAreaContacts(_playerActorMovementController.GetCurrentLayerIndex(),
+                            _playerActorMovementController.GetTilePosition(), movedByScript: false);
+
 #if PAL3A
                     UpdateNativeInteractionOwners();
 #endif
@@ -186,14 +194,12 @@ namespace Pal3.Game.GamePlay
                 if (_playerActorManager.LastKnownLayerIndex is { } previousLayer && previousLayer != layerIndex)
                     _progress.ClearFieldPoisonPosition(_playerActor.Id);
                 var poison = _progress.UpdateFieldPoisonPosition((PlayerActorId)_playerActor.Id, floor, deltaTime, position.ToGameBoxPosition());
-#if PAL3
                 if (poison.Lost > 0)
                 {
                     if (poison.FirstHit)
                         Pal3.Instance.PlayFieldHurtVoice(_playerActor.Id);
                     Pal3.Instance.ShowFieldDamage(_playerActorGameEntity, poison.Lost);
                 }
-#endif
                 if (poison.Acquired)
                     Pal3.Instance.Execute(new UIDisplayNoteCommand($"{_progress.GetName(_playerActor.Id)}中毒"));
             }
@@ -216,6 +222,18 @@ namespace Pal3.Game.GamePlay
                     _isTilePositionPendingNotify = false;
                     PlayerActorTilePositionChanged(layerIndex, tilePosition, !isPlayerInControl);
                 }
+                else
+                {
+                    // A trap's radius or height threshold may cross a tile.
+                    _sceneManager.GetCurrentScene()?.UpdateTrapContact(layerIndex, tilePosition, position, !isPlayerInControl);
+                }
+            }
+            else if (isPlayerInControl && _playerActorManager.LastKnownTilePosition is { } currentTile &&
+                _sceneManager.GetCurrentScene() is { HasTraps: true } trapScene)
+            {
+                // Control can return while standing on a trap. Recheck only
+                // the footprint, without replaying doors or other tile events.
+                trapScene.UpdateTrapContact(layerIndex, currentTile, position, movedByScript: false);
             }
 
             _playerActorManager.LastKnownLayerIndex = layerIndex;
@@ -235,11 +253,13 @@ namespace Pal3.Game.GamePlay
 
         private void PlayerActorTilePositionChanged(int layerIndex, Vector2Int tilePosition, bool movedByScript)
         {
+            _sceneManager.GetCurrentScene()?.UpdateJumpAreaContacts(layerIndex, tilePosition, movedByScript);
             Pal3.Instance.Execute(new PlayerActorTilePositionUpdatedNotification(
                     tilePosition.x,
                     tilePosition.y,
                     layerIndex,
-                    movedByScript));
+                    movedByScript,
+                    _playerActorGameEntity.Transform.Position));
         }
 
         private void MovementCanceled(InputAction.CallbackContext _)
@@ -269,6 +289,22 @@ namespace Pal3.Game.GamePlay
 
         private object _tappedDoorOwner;
 
+        private (Mouse Mouse, Vector2 Position, double Time) _loadClick;
+
+        private bool _discardLoadRelease;
+
+        internal void RememberLoadClick(Mouse mouse, Vector2 position, double time) =>
+            _loadClick = (mouse, position, time);
+
+        internal bool ConsumeLoadDoubleClick(Mouse mouse, Vector2 position, double time)
+        {
+            var previous = _loadClick;
+            _loadClick = default;
+            return previous.Mouse == mouse && time >= previous.Time &&
+                time - previous.Time <= InputSystem.settings.multiTapDelayTime &&
+                (position - previous.Position).sqrMagnitude <= 100f;
+        }
+
         private void OnTapPerformed(InputAction.CallbackContext context)
         {
             _tappedDoorOwner = null;
@@ -280,11 +316,30 @@ namespace Pal3.Game.GamePlay
             }
 
             if (context.control.device is Mouse mouse)
-                _lastInputTapPosition = mouse.position.ReadValue();
+            {
+                Vector2 position = mouse.position.ReadValue();
+                if (ConsumeLoadDoubleClick(mouse, position, context.time))
+                {
+                    _discardLoadRelease = true;
+                    return;
+                }
+                _lastInputTapPosition = position;
+            }
             MoveToTapPosition(false);
         }
 
-        private void OnDoubleTapPerformed(InputAction.CallbackContext _)
+        private void OnTapCanceled(InputAction.CallbackContext _)
+        {
+            // MultiTap shares the mouse button but counts presses independently.
+            // End the discarded click here so the next pair can still run.
+            if (!_discardLoadRelease)
+                return;
+
+            _discardLoadRelease = false;
+            _inputActions.Gameplay.OnDoubleTap.Reset();
+        }
+
+        private void OnDoubleTapPerformed(InputAction.CallbackContext context)
         {
             if (!_playerActorManager.IsPlayerActorControlEnabled() ||
                 !_playerActorManager.IsPlayerInputEnabled())
@@ -321,7 +376,7 @@ namespace Pal3.Game.GamePlay
             }
             else
             {
-                if (IsPlayerActorInsideJumpableArea())
+                if (CanJumpFromCurrentTile())
                 {
                     JumpToTapPosition();
                 }
@@ -611,6 +666,8 @@ namespace Pal3.Game.GamePlay
 
             _currentMovementSfxAudioName = string.Empty;
 
+            _loadClick = default;
+            _discardLoadRelease = false;
             _lastInputTapPosition = null;
             _lastKnownPlayerActorAction = string.Empty;
             _isTilePositionPendingNotify = false;

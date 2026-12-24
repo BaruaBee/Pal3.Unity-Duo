@@ -141,7 +141,6 @@ namespace Pal3.Game.Dev
             _nativeView.Text("Shop money", $"当前持有：{money:N0} 文",
                 new Rect(card.x + 28, card.y + 260, card.width - 56, 26), 17, NativeAccentCyan);
 
-            NativeServiceExitButton(leaveAction);
             NativeComplete(preferred);
         }
 
@@ -555,11 +554,10 @@ namespace Pal3.Game.Dev
             else
 #endif
             if (!model.Purchase && model.ConfirmSale != null)
-                NativeArtLabelButton("确定", new Rect(NativeExitBtnRect.xMin - 124, 560, 108, 30), NativeClick(model.ConfirmSale), NativeRawBtnPrefix, NativeInk, 16);
+                NativeArtLabelButton("确定", new Rect(634, 560, 108, 30), NativeClick(model.ConfirmSale), NativeRawBtnPrefix, NativeInk, 16);
             Button backBtn = NativeArtLabelButton("返回", new Rect(220, 560, 108, 30), NativeClick(model.Back), NativeRawBtnPrefix, NativeInk, 16);
             _nativeView.Text("Bottom cash", $"持有金钱：{model.Money:N0} 文",
                 new Rect(342, 563, 240, 26), 17, NativeAccentCyan);
-            NativeServiceExitButton(model.Back);
             NativeComplete(preferred ?? actionFocus ?? activeCategoryBtn ?? backBtn, revealInitial: !preserveScroll || model.RevealSelection);
         }
 
@@ -641,6 +639,17 @@ namespace Pal3.Game.Dev
             summaryText.overflowMode = TextOverflowModes.Ellipsis;
 
 #if PAL3
+            if (model.Page == NativeMenuPage.Pawnshop && model.Purchase && maximum == 1)
+            {
+                _nativeView.Text("Pawnshop stock limit", "此物仅有一件",
+                    new Rect(panel.x + 12, panel.y + 40, 108, 28), 16, NativeLight).alignment = TextAlignmentOptions.MidlineLeft;
+                var balance = _nativeView.Text("Pawnshop balance", $"购后余钱 {model.Money - selected.UnitPrice:N0} 文",
+                    new Rect(panel.x + 120, panel.y + 40, panel.width - 132, 28), 15, NativeAccentCyan);
+                ConfigureTradeCellLabel(balance, TextAlignmentOptions.MidlineRight, 15, 12, TextOverflowModes.Truncate);
+                return NativeArtLabelButton("确认购买", new Rect(panel.x + 12, panel.y + 84, 146, 32),
+                    () => model.CommitSingle(selected.ItemId, 1), NativeRawBtnPrefix, NativeInk, 16);
+            }
+
             if (showCartHint)
             {
                 _nativeView.Text("Cart hint", $"待购 {model.CartItemCount} 件",
@@ -872,7 +881,6 @@ namespace Pal3.Game.Dev
                     NativeClick(model.ClearCart), NativeRawBtnPrefix, NativeInk, 15);
                 Button back = NativeArtLabelButton("返回修改", new Rect(594, 356, 148, 32),
                     NativeClick(model.Back), NativeRawBtnPrefix, NativeInk, 15);
-                NativeServiceExitButton(model.Back);
                 NativeComplete(model.CanSettle ? confirm : back);
                 return;
             }
@@ -950,7 +958,6 @@ namespace Pal3.Game.Dev
                 new Rect(2, 2, fbW, fbH), 17, NativeLight, fbScroll.content);
             ResizeNativeDescription(message, fbScroll);
 
-            NativeServiceExitButton(model.Back);
             NativeComplete(preferred);
         }
 
@@ -983,7 +990,6 @@ namespace Pal3.Game.Dev
                 new Rect(center + (reviewRemaining == null ? -68 : 12), panel.yMax - 52, 136, 34),
                 NativeClick(leave), NativeRawBtnPrefix, NativeInk, 17);
 
-            NativeServiceExitButton(leave);
             NativeComplete(review ?? ok);
         }
 #endif

@@ -60,7 +60,6 @@ namespace Pal3.Game.Rendering.Renderer
         private float _opacity = 1f;
         private bool _fieldHit;
         private Vector3[][] _sourceNormals;
-        private Vector3 _nativeLightAnchor;
 
         // A preview can keep one retired model's CPU buffers. The live model stays
         // untouched until its replacement has initialized and sampled successfully.
@@ -118,13 +117,33 @@ namespace Pal3.Game.Rendering.Renderer
         }
 
         private bool _hasResources;
-        private bool _isActionInHoldState;
-        private uint _actionHoldingTick;
-        private int _lastCheckedTick = -1; // Track the last checked tick
+        private uint? _heldAt;
         private float _animationTimeScale = 1f;
         private CancellationTokenSource _animationCts;
 
         public float AnimationTimeScale => _animationTimeScale;
+
+        internal Bounds NativeBounds
+        {
+            get; private set;
+        }
+
+#if PAL3A
+        internal Vector3? GetTagPosition(string name)
+        {
+            for (int i = 0; i < _tagNodesInfo.Length; i++)
+            {
+                var tag = _tagNodesInfo[i];
+                if (tag.TagFrames.Length > 0 && string.Equals(tag.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!_hasSampledGeometry)
+                        return tag.TagFrames[0].GameBoxPosition.ToUnityPosition();
+                    return SampleTag(i, _lastGeometryTick, _lastGeometryEndTick).Position;
+                }
+            }
+            return null;
+        }
+#endif
 
         public void SetAnimationTimeScale(float timeScale)
         {
@@ -172,7 +191,7 @@ namespace Pal3.Game.Rendering.Renderer
                     nativeBounds.Encapsulate(mesh.GameBoxBoundsMin.ToUnityPosition());
                     nativeBounds.Encapsulate(mesh.GameBoxBoundsMax.ToUnityPosition());
                 }
-                _nativeLightAnchor = nativeBounds.center;
+                NativeBounds = nativeBounds;
                 _tagNodesInfo = mv3File.TagNodes;
 
                 // Only allocate memory when needed, reuse memory when possible
@@ -362,7 +381,7 @@ namespace Pal3.Game.Rendering.Renderer
                 materials: _materials[index].Materials,
                 isDynamic: true);
 
-            _materials[index].Bind(meshRenderer, apply: false, anchor: _nativeLightAnchor,
+            _materials[index].Bind(meshRenderer, apply: false, anchor: NativeBounds.center,
                 vertexUnits: UnityPrimitivesConvertor.GameBoxMv3UnitToUnityUnit / 64f);
             _renderMeshComponents[index].Mesh = renderMesh;
             _renderMeshComponents[index].MeshRenderer = meshRenderer;
@@ -375,10 +394,16 @@ namespace Pal3.Game.Rendering.Renderer
                 throw new Exception("Animation model not initialized");
             }
 
-            PauseAnimation();
+            StartCoroutine(PlayAnimationInternalAsync(loopCount, BeginAnimation()));
+        }
 
+        private CancellationToken BeginAnimation()
+        {
+            PauseAnimation();
+            _animationCts?.Dispose();
             _animationCts = new CancellationTokenSource();
-            StartCoroutine(PlayAnimationInternalAsync(loopCount, _animationCts.Token));
+            _heldAt = null;
+            return _animationCts.Token;
         }
 
         private RenderModelOpacity CreateMaterials(string texturePath, ITexture2D texture, bool hasAlphaChannel, GameBoxMaterial sourceMaterial)
@@ -434,7 +459,7 @@ namespace Pal3.Game.Rendering.Renderer
             {
                 RenderModelOpacity replacement = CreateMaterials(texturePath, texture, hasAlphaChannel, _gbMaterials[0]);
                 replacement.SetOpacity(_opacity, _fieldHit);
-                replacement.Bind(_renderMeshComponents[0].MeshRenderer, anchor: _nativeLightAnchor,
+                replacement.Bind(_renderMeshComponents[0].MeshRenderer, anchor: NativeBounds.center,
                     vertexUnits: UnityPrimitivesConvertor.GameBoxMv3UnitToUnityUnit / 64f);
                 _materials[0] = replacement;
                 materials.Dispose();
@@ -453,6 +478,19 @@ namespace Pal3.Game.Rendering.Renderer
                 _animationCts.Cancel();
             }
         }
+
+#if PAL3
+        private float _walkingOffset;
+
+        internal void SetWalkingOffset(float height)
+        {
+            if (!IsInitialized || height == _walkingOffset)
+                return;
+            _walkingOffset = height;
+            for (int i = 0; i < _meshCount; i++)
+                _meshEntities[i].Transform.LocalPosition = Vector3.up * height;
+        }
+#endif
 
         public Bounds GetRendererBounds()
         {
@@ -482,38 +520,25 @@ namespace Pal3.Game.Rendering.Renderer
             return bounds;
         }
 
-        public bool IsActionInHoldState()
-        {
-            return _isActionInHoldState;
-        }
+        public bool IsActionInHoldState() => _heldAt.HasValue;
 
         public void ResumeAction()
         {
-            StartCoroutine(ResumeActionInternalAsync());
+            // Consume the hold before starting the tail so it cannot be resumed twice.
+            if (_heldAt is { } tick)
+                StartCoroutine(ResumeActionInternalAsync(tick, BeginAnimation()));
         }
 
-        private IEnumerator ResumeActionInternalAsync()
+        private IEnumerator ResumeActionInternalAsync(uint tick, CancellationToken cancellationToken)
         {
-            if (!_isActionInHoldState)
-                yield break;
-            _animationCts = new CancellationTokenSource();
-            CancellationToken cancellationToken = _animationCts.Token;
-            yield return PlayOneTimeAnimationInternalAsync(_actionHoldingTick,
-                _totalGameBoxTicks, cancellationToken);
-            _isActionInHoldState = false;
-            _actionHoldingTick = 0;
-
+            yield return PlayOneTimeAnimationInternalAsync(_totalGameBoxTicks, cancellationToken, tick);
             if (!cancellationToken.IsCancellationRequested)
-            {
                 AnimationLoopPointReached?.Invoke(this, -2);
-            }
         }
 
         private IEnumerator PlayAnimationInternalAsync(int loopCount,
             CancellationToken cancellationToken)
         {
-            const uint startTick = 0;
-
             switch (loopCount)
             {
                 // Infinite loop until cancelled
@@ -521,7 +546,7 @@ namespace Pal3.Game.Rendering.Renderer
                 {
                     while (!cancellationToken.IsCancellationRequested)
                     {
-                        yield return PlayOneTimeAnimationInternalAsync(startTick, _totalGameBoxTicks, cancellationToken);
+                        yield return PlayOneTimeAnimationInternalAsync(_totalGameBoxTicks, cancellationToken);
                         if (!cancellationToken.IsCancellationRequested)
                         {
                             AnimationLoopPointReached?.Invoke(this, loopCount);
@@ -535,7 +560,7 @@ namespace Pal3.Game.Rendering.Renderer
                 {
                     while (!cancellationToken.IsCancellationRequested && --loopCount >= 0)
                     {
-                        yield return PlayOneTimeAnimationInternalAsync(startTick, _totalGameBoxTicks, cancellationToken);
+                        yield return PlayOneTimeAnimationInternalAsync(_totalGameBoxTicks, cancellationToken);
                         if (!cancellationToken.IsCancellationRequested)
                         {
                             AnimationLoopPointReached?.Invoke(this, loopCount);
@@ -547,22 +572,18 @@ namespace Pal3.Game.Rendering.Renderer
                 // Play until action holding point
                 case -2:
                 {
-                    if (TryGetLastHoldingTick(out uint holdingTick))
+                    bool hasHold = TryGetLastHoldingTick(out uint holdingTick);
+                    yield return PlayOneTimeAnimationInternalAsync(hasHold ? holdingTick : _totalGameBoxTicks, cancellationToken);
+                    // The same renderer may already be playing a replacement action.
+                    if (cancellationToken.IsCancellationRequested)
+                        yield break;
+                    if (hasHold)
                     {
-                        _actionHoldingTick = holdingTick;
-                        yield return PlayOneTimeAnimationInternalAsync(startTick, _actionHoldingTick, cancellationToken);
-                        _isActionInHoldState = true;
+                        // The last update can overshoot the hold or be culled off camera.
+                        SampleGeometry(holdingTick, _totalGameBoxTicks);
+                        _heldAt = holdingTick;
                     }
-                    else
-                    {
-                        yield return PlayOneTimeAnimationInternalAsync(startTick, _totalGameBoxTicks, cancellationToken);
-                    }
-
-                    if (!cancellationToken.IsCancellationRequested)
-                    {
-                        AnimationLoopPointReached?.Invoke(this, loopCount);
-                    }
-
+                    AnimationLoopPointReached?.Invoke(this, loopCount);
                     break;
                 }
             }
@@ -584,29 +605,14 @@ namespace Pal3.Game.Rendering.Renderer
             return false;
         }
 
-        private void CheckForAnimationEvents(uint currentTick)
-        {
-            foreach (Mv3AnimationEvent animationEvent in _events)
-            {
-                if (animationEvent.GameBoxTick > _lastCheckedTick && animationEvent.GameBoxTick <= currentTick)
-                {
-                    AnimationEventTriggered?.Invoke(this, animationEvent.Name);
-                    break;
-                }
-            }
-
-            _lastCheckedTick = (int)currentTick;
-        }
-
-        private IEnumerator PlayOneTimeAnimationInternalAsync(uint startTick,
-            uint endTick,
-            CancellationToken cancellationToken)
+        private IEnumerator PlayOneTimeAnimationInternalAsync(uint endTick,
+            CancellationToken cancellationToken,
+            uint? resumeAt = null)
         {
             double lastTime = GameTimeProvider.Instance.TimeSinceStartup;
-            double scaledElapsed = 0d;
-            _lastCheckedTick = -1;
-
-            CheckForAnimationEvents(startTick); // In case the startTick is an event tick
+            double animationTick = resumeAt.GetValueOrDefault();
+            // A resumed action has already dispatched events through the hold.
+            long previousTick = resumeAt.HasValue ? resumeAt.Value : -1L;
 
             while (!cancellationToken.IsCancellationRequested)
             {
@@ -622,29 +628,39 @@ namespace Pal3.Game.Rendering.Renderer
                 lastTime = currentTime;
                 if (delta > 0d)
                 {
-                    scaledElapsed += delta * _animationTimeScale;
+                    animationTick += delta * _animationTimeScale * UnityPrimitivesConvertor.GameBoxTicksPerSecond;
                 }
 
-                uint tick = ((float)scaledElapsed).SecondsToGameBoxTick() + startTick;
+                uint tick = (uint)Math.Min(endTick, animationTick);
+                bool pausedAtEvent = false;
+                if (tick > previousTick)
+                {
+                    foreach (var animationEvent in _events)
+                    {
+                        if (animationEvent.GameBoxTick <= previousTick || animationEvent.GameBoxTick > tick)
+                            continue;
 
-                // Trigger animation events
-                CheckForAnimationEvents(tick);
+                        AnimationEventTriggered?.Invoke(this, animationEvent.Name);
+                        if (cancellationToken.IsCancellationRequested)
+                            yield break;
+
+                        // Jump playback can freeze at an event inside a long frame.
+                        // Leave the rest of the motion and its events for landing.
+                        if (_animationTimeScale == 0f)
+                        {
+                            tick = animationEvent.GameBoxTick;
+                            animationTick = tick;
+                            pausedAtEvent = true;
+                        }
+                    }
+                    previousTick = tick;
+                }
 
                 if (tick >= endTick)
-                {
-                    yield break;
-                }
-
-                if (!IsVisibleToCamera())
-                {
-                    yield return null;
-                    continue;
-                }
-
-                if (cancellationToken.IsCancellationRequested)
                     yield break;
 
-                SampleGeometry(tick, endTick);
+                if (pausedAtEvent || IsVisibleToCamera())
+                    SampleGeometry(tick, _totalGameBoxTicks);
 
                 yield return null;
             }
@@ -769,26 +785,31 @@ namespace Pal3.Game.Rendering.Renderer
                     if (_tagNodes[i] == null)
                         continue;
 
-                    uint[] frameTicks = _tagNodeFrameTicks[i];
-
-                    int currentFrameIndex = Math.Max(0, CoreUtility.GetFloorIndex(frameTicks, tick));
-                    uint currentFrameTick = _tagNodeFrameTicks[i][currentFrameIndex];
-                    int nextFrameIndex = currentFrameIndex < frameTicks.Length - 1 ? currentFrameIndex + 1 : 0;
-                    uint nextFrameTick = nextFrameIndex == 0 ? endTick : _tagNodeFrameTicks[i][nextFrameIndex];
-
-                    float influence = nextFrameTick > currentFrameTick
-                        ? Mathf.Clamp01(((float)tick - currentFrameTick) / (nextFrameTick - currentFrameTick)) : 0;
-
-                    Vector3 position = Vector3.Lerp(
-                        _tagNodesInfo[i].TagFrames[currentFrameIndex].GameBoxPosition.ToUnityPosition(),
-                        _tagNodesInfo[i].TagFrames[nextFrameIndex].GameBoxPosition.ToUnityPosition(), influence);
-                    Quaternion rotation = Quaternion.Slerp(
-                        _tagNodesInfo[i].TagFrames[currentFrameIndex].GameBoxRotation.Mv3QuaternionToUnityQuaternion(),
-                        _tagNodesInfo[i].TagFrames[nextFrameIndex].GameBoxRotation.Mv3QuaternionToUnityQuaternion(), influence);
-
-                    _tagNodes[i].Transform.SetLocalPositionAndRotation(position, rotation);
+                    var pose = SampleTag(i, tick, endTick);
+                    _tagNodes[i].Transform.SetLocalPositionAndRotation(pose.Position, pose.Rotation);
                 }
             }
+        }
+
+        private (Vector3 Position, Quaternion Rotation) SampleTag(int i, uint tick, uint endTick)
+        {
+            uint[] frameTicks = _tagNodeFrameTicks[i];
+
+            int currentFrameIndex = Math.Max(0, CoreUtility.GetFloorIndex(frameTicks, tick));
+            uint currentFrameTick = _tagNodeFrameTicks[i][currentFrameIndex];
+            int nextFrameIndex = currentFrameIndex < frameTicks.Length - 1 ? currentFrameIndex + 1 : 0;
+            uint nextFrameTick = nextFrameIndex == 0 ? endTick : _tagNodeFrameTicks[i][nextFrameIndex];
+
+            float influence = nextFrameTick > currentFrameTick
+                ? Mathf.Clamp01(((float)tick - currentFrameTick) / (nextFrameTick - currentFrameTick)) : 0;
+
+            Vector3 position = Vector3.Lerp(
+                _tagNodesInfo[i].TagFrames[currentFrameIndex].GameBoxPosition.ToUnityPosition(),
+                _tagNodesInfo[i].TagFrames[nextFrameIndex].GameBoxPosition.ToUnityPosition(), influence);
+            Quaternion rotation = Quaternion.Slerp(
+                _tagNodesInfo[i].TagFrames[currentFrameIndex].GameBoxRotation.Mv3QuaternionToUnityQuaternion(),
+                _tagNodesInfo[i].TagFrames[nextFrameIndex].GameBoxRotation.Mv3QuaternionToUnityQuaternion(), influence);
+            return (position, rotation);
         }
 
         public bool IsVisibleToCamera()
@@ -815,6 +836,9 @@ namespace Pal3.Game.Rendering.Renderer
             DisposeWeaponPresentation();
             _selectionBlocks.Clear();
             IsInitialized = false;
+#if PAL3
+            _walkingOffset = 0f;
+#endif
 
             PauseAnimation();
 
@@ -866,8 +890,7 @@ namespace Pal3.Game.Rendering.Renderer
                 Array.Clear(_tagNodes, 0, _tagNodes.Length);
             }
 
-            _isActionInHoldState = false;
-            _actionHoldingTick = 0;
+            _heldAt = null;
             _animationTimeScale = 1f;
         }
     }

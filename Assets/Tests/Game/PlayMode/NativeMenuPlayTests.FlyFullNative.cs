@@ -203,7 +203,7 @@ namespace Pal3.Game.Tests
             Assert.That(fly.texture, Is.Not.Null);
             Assert.That(fly.texture.width, Is.EqualTo(1024));
             Assert.That(fly.texture.height, Is.EqualTo(1024));
-            Assert.That(fly.rectTransform.sizeDelta, Is.EqualTo(new Vector2(32, 32)));
+            Assert.That(fly.rectTransform.sizeDelta, Is.EqualTo(new Vector2(48, 48)));
             Assert.That(fly.uvRect, Is.EqualTo(new Rect(894f / 1024, bottomY / 1024f, 32f / 1024, 32f / 1024)));
         }
 
@@ -230,7 +230,7 @@ namespace Pal3.Game.Tests
             }
             // The existing once-economy regression deliberately advances an
             // additional second before this helper. Do not press a result
-            // that is already ready; that would correctly close its owner.
+            // that is already ready, as the primary action would start another round.
             if (!view.CanConfirm)
             {
                 screen.Primary();
@@ -309,7 +309,7 @@ namespace Pal3.Game.Tests
                     var scene = Get<SceneManager>().GetCurrentScene().GetSceneInfo();
                     var warningCorners = new Vector3[4];
                     screen.Status.rectTransform.GetWorldCorners(warningCorners);
-                    Button discard = screen.Root.GetComponentsInChildren<Button>(true).Single(item => item.name == "放弃奖励并离开");
+                    Button discard = Pal3MiniGameSoundsButton(screen, "离开");
                     var discardCorners = new Vector3[4];
                     ((RectTransform)discard.transform).GetWorldCorners(discardCorners);
                     File.WriteAllText(Path.Combine(directory, stem + ".json"), Newtonsoft.Json.JsonConvert.SerializeObject(new
@@ -327,7 +327,7 @@ namespace Pal3.Game.Tests
                         warningVisible = screen.Status.gameObject.activeInHierarchy,
                         warning = screen.Status.GetParsedText(),
                         warningBounds = new[] { warningCorners[0].x, warningCorners[0].y, warningCorners[2].x, warningCorners[2].y },
-                        discardVisible = discard.gameObject.activeInHierarchy,
+                        discardVisible = discard.gameObject.activeInHierarchy && discard.GetComponentInChildren<TextMeshProUGUI>().text == "放弃并离开",
                         discardBounds = new[] { discardCorners[0].x, discardCorners[0].y, discardCorners[2].x, discardCorners[2].y },
                         discardLabel = discard.GetComponentInChildren<TextMeshProUGUI>().GetParsedText(),
                         backgroundAlpha = background.color.a,

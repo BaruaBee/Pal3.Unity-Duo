@@ -11,6 +11,7 @@ namespace Pal3.Game.Settings
     using System.Runtime.CompilerServices;
     using Constants;
     using Core.Utilities;
+    using UnityEngine;
 
     /// <summary>
     /// Base class to hold all settings properties.
@@ -21,9 +22,12 @@ namespace Pal3.Game.Settings
 
         internal readonly ITransactionalKeyValueStore SettingsStore;
 
-        internal SettingsBase(ITransactionalKeyValueStore settingsStore)
+        private protected readonly RuntimePlatform _platform;
+
+        internal SettingsBase(ITransactionalKeyValueStore settingsStore, RuntimePlatform platform)
         {
             SettingsStore = Requires.IsNotNull(settingsStore, nameof(settingsStore));
+            _platform = platform;
         }
 
         private void NotifyPropertyChanged([CallerMemberName] string propertyName = null)
@@ -195,22 +199,6 @@ namespace Pal3.Game.Settings
             internal set => SetBooleanOption(ref _toonContactShadows, value);
         }
 
-        private bool _toonCharacterLighting;
-        public bool ToonCharacterLighting
-        {
-            get => _toonCharacterLighting;
-            internal set => SetBooleanOption(ref _toonCharacterLighting, value);
-        }
-
-        internal const string NightFireBoostSettingsKey = "ToonNightFireLighting";
-
-        private bool _toonNightFireBoost;
-        public bool ToonNightFireBoost
-        {
-            get => _toonNightFireBoost;
-            internal set => SetBooleanOption(ref _toonNightFireBoost, value, settingsKey: NightFireBoostSettingsKey);
-        }
-
         internal const string FireShadowsSettingsKey = "ToonNightFireShadows";
 
         private bool _toonFireShadows;
@@ -220,18 +208,27 @@ namespace Pal3.Game.Settings
             internal set => SetBooleanOption(ref _toonFireShadows, value, settingsKey: FireShadowsSettingsKey);
         }
 
-        private bool _bloomEnabled;
-        public bool BloomEnabled
-        {
-            get => _bloomEnabled;
-            internal set => SetBooleanOption(ref _bloomEnabled, value);
-        }
-
         private bool _toonEnvironmentContrast;
         public bool ToonEnvironmentContrast
         {
             get => _toonEnvironmentContrast;
             internal set => SetBooleanOption(ref _toonEnvironmentContrast, value);
+        }
+
+        private bool _toonSceneDetails;
+
+        public bool ToonSceneDetails
+        {
+            get => _toonSceneDetails;
+            internal set => SetBooleanOption(ref _toonSceneDetails, value);
+        }
+
+        private bool _toonWaterReflection;
+
+        public bool ToonWaterReflection
+        {
+            get => _toonWaterReflection;
+            internal set => SetBooleanOption(ref _toonWaterReflection, value);
         }
 
         private bool _toonFireLighting;
@@ -320,14 +317,6 @@ namespace Pal3.Game.Settings
             option = value;
             SettingsStore.Set(propertyName, value);
             NotifyPropertyChanged(propertyName);
-        }
-
-        internal void LoadBloomSetting(bool defaultEnabled)
-        {
-            bool bloom = SettingsStore.TryGet(nameof(BloomEnabled), out bool enabled) ? enabled : defaultEnabled;
-            if (_bloomEnabled == bloom) return;
-            _bloomEnabled = bloom;
-            NotifyPropertyChanged(nameof(BloomEnabled));
         }
 
         private void SetBooleanOption(ref bool option, bool value,

@@ -61,6 +61,12 @@ namespace Pal3.Game.Actor.Controllers
         private bool _isHoldAnimationStarted = false;
 
 #if PAL3
+        internal void SetWalkingOffset(float height)
+        {
+            _mv3ModelRenderer?.SetWalkingOffset(height);
+            SetShadowHeightOffset(height);
+        }
+
         private VertexAnimationActorActionController _skillCompanion;
         private int _presentationSuppressions;
         private WaitUntilCanceled _completedActionWaiter;
@@ -278,6 +284,24 @@ namespace Pal3.Game.Actor.Controllers
             }
         }
 
+        protected override UnityEngine.Vector3 GetEmojiAnchor()
+        {
+            if (_mv3ModelRenderer == null || !_mv3ModelRenderer.IsInitialized)
+                return base.GetEmojiAnchor();
+#if PAL3A
+            if (_mv3ModelRenderer.GetTagPosition("tag_headpos") is { } head)
+                return head;
+#endif
+            // Role::GetHeadPos uses the action box height. A floating model
+            // such as B16 starts above its origin, so keep the anchor at its top.
+            Bounds bounds = _mv3ModelRenderer.NativeBounds;
+            float height = bounds.size.y;
+            // Standing poses such as Nangong's C01 can start a fraction of a unit off the floor.
+            if (bounds.min.y >= 1f.ToUnityDistance())
+                height = Math.Max(height, GetMeshBounds().max.y);
+            return new UnityEngine.Vector3(0f, height, 0f);
+        }
+
         public override float GetActorHeight()
         {
             if (_mv3ModelRenderer == null || !_mv3ModelRenderer.IsInitialized)
@@ -302,25 +326,20 @@ namespace Pal3.Game.Actor.Controllers
 
         private void AnimationLoopPointReached(object mv3ModelRenderer, int loopCount)
         {
+            if (loopCount is not (0 or -2))
+                return;
+
+            // A hold point releases the script waiter but keeps the current pose.
+            bool completed = loopCount == 0 || !_mv3ModelRenderer.IsActionInHoldState();
 #if PAL3
             if (loopCount == 0)
                 _completedActionWaiter = _animationLoopPointWaiter;
-            if (loopCount == 0 || loopCount == -2 && !_mv3ModelRenderer.IsActionInHoldState())
+            if (completed)
                 RestoreSkillCompanion();
 #endif
-            if (loopCount is 0 or -2)
-            {
-                _animationLoopPointWaiter?.CancelWait();
-            }
-
-            if (_autoStand && _mv3ModelRenderer.IsInitialized)
-            {
-                if (loopCount is 0 ||
-                    (loopCount is -2 && !_mv3ModelRenderer.IsActionInHoldState()))
-                {
-                    PerformAction(_actor.GetIdleAction());
-                }
-            }
+            _animationLoopPointWaiter?.CancelWait();
+            if (completed && _autoStand && _mv3ModelRenderer.IsInitialized)
+                ReturnToLoopingIdle();
         }
 
         internal override void DisposeCurrentAction()
@@ -365,7 +384,7 @@ namespace Pal3.Game.Actor.Controllers
             else
             {
                 _animationLoopPointWaiter?.CancelWait();
-                PerformAction(_actor.GetIdleAction());
+                ReturnToLoopingIdle();
             }
         }
 

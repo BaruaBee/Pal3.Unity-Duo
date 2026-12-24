@@ -117,7 +117,8 @@ namespace Pal3.Game.GamePlay
                     platform.AllowsStandingAt(destination, layer))
                     return destination;
             }
-            if (!tile.IsWalkable() || !HasWalkingExit(scene, layer, nearest, destination.y))
+            if (!tile.IsWalkable() || scene.FindTrap(layer, nearest, destination) != null ||
+                !HasWalkingExit(scene, layer, nearest, destination.y))
                 return start;
             if (scene.IsPositionInsideJumpableArea(layer, nearest) ||
                 map.HasDirectWalkingRoute(layer, destination, start))
@@ -205,12 +206,37 @@ namespace Pal3.Game.GamePlay
 
         public void PlayerActorExitedJumpableArea()
         {
+            // Scene teardown can reset the indicator before its areas deactivate.
+            if (_jumpableAreaEnterCount == 0)
+                return;
+
             _jumpableAreaEnterCount--;
 
             if (_jumpableAreaEnterCount == 0 && _jumpIndicatorRenderer != null)
             {
                 _jumpIndicatorRenderer.StopAnimation();
             }
+        }
+
+        // Input callbacks may precede the field update after a teleport, leader
+        // change or area activation. Use the takeoff tile, not last frame's prompt.
+        private bool CanJumpFromCurrentTile()
+        {
+            if (_gameStateManager.GetCurrentState() != GameState.Gameplay ||
+                !_playerActorManager.IsPlayerInputEnabled() || !_playerActorManager.IsPlayerActorControlEnabled() ||
+                _playerActorGameEntity.IsNullOrDisposed() || _sceneManager.GetCurrentScene() is not { } scene)
+                return false;
+
+            int layer = _playerActorMovementController.GetCurrentLayerIndex();
+            Vector2Int tile = _playerActorMovementController.GetTilePosition();
+#if PAL3
+            if (LotusAt(scene, layer, tile) != null)
+                return true;
+#endif
+            // A jump input can precede the first field update after a script.
+            if (scene.HasTraps && scene.FindTrap(layer, tile, _playerActorGameEntity.Transform.Position) != null)
+                return false;
+            return scene.IsPositionInsideJumpableArea(layer, tile);
         }
 
         private bool IsPlayerActorInsideJumpableArea()
@@ -333,7 +359,7 @@ namespace Pal3.Game.GamePlay
                         float alignment = Vector3.Dot(forward, offset / distance);
                         if (alignment < bestAlignment ||
                             (UnityEngine.Mathf.Approximately(alignment, bestAlignment) && floor.DistanceToNearestObstacle <= bestClearance) ||
-                            !HasWalkingExit(scene, layer, tile, candidate.y))
+                            scene.FindTrap(layer, tile, candidate) != null || !HasWalkingExit(scene, layer, tile, candidate.y))
                             continue;
                         bestAlignment = alignment;
                         bestClearance = floor.DistanceToNearestObstacle;
@@ -534,7 +560,7 @@ namespace Pal3.Game.GamePlay
                     // into reach. Do not jump through it to a second low bank.
                     if (crossedGap && sameArea && candidate.y - start.y > MAX_JUMP_Y_DIFFERENTIAL)
                         reachedBank = true;
-                    if (!CanLand(index, tile, candidate.y, sameArea))
+                    if (scene.FindTrap(index, tile, candidate) != null || !CanLand(index, tile, candidate.y, sameArea))
                         continue;
                     reachedBank = crossedGap;
                     LandingPriority priority = LandingPriority.NearBank;

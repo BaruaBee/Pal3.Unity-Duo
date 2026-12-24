@@ -75,6 +75,7 @@ namespace Pal3.Game.Scene
             }
 
             IsOverworldSuspendedForBattle = suspended;
+            _currentGameScene?.SuspendDetails(suspended);
             OverworldBattleSuspensionChanged?.Invoke(suspended);
         }
 
@@ -235,8 +236,9 @@ namespace Pal3.Game.Scene
                 _sceneStateManager.ResetTransientTriggerUses(scnFile);
             }
             bool allowReuse = saveCurrentScene && !restoreCheckpointObjects && !IsOverworldSuspendedForBattle;
+            var previous = saveCurrentScene ? _currentGameScene?.GetSceneInfo() : null;
             DisposeCurrentScene(allowReuse ? scnFile.SceneInfo : null);
-            Pal3.Instance.Execute(new ScenePreLoadingNotification(scnFile.SceneInfo));
+            Pal3.Instance.Execute(new ScenePreLoadingNotification(scnFile.SceneInfo, previous));
 
             EngineLogger.Log($"Loading scene: {JsonConvert.SerializeObject(scnFile.SceneInfo)}");
 
@@ -471,7 +473,11 @@ namespace Pal3.Game.Scene
                     !string.Equals(previous.Model, next.Model, StringComparison.OrdinalIgnoreCase));
         }
 
-        internal void RequestMemoryPressureCollection() => _fullCollection = true;
+        internal void RequestMemoryPressureCollection()
+        {
+            _fullCollection = true;
+            _currentGameScene?.TrimHiddenDetails();
+        }
 
         internal void CollectRetiredScene(bool covered)
         {

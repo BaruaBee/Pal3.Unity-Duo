@@ -32,6 +32,8 @@ namespace Pal3.Game.MiniGames
 
         private void PreparePropInput(float delta)
         {
+            UpdateViewport();
+
             // Only Screen.Advance calls this hook, after assigning this frame's
             // complete device snapshot. UI button callbacks use their explicit
             // virtual target and never reprocess last frame's Aim/Secondary.
@@ -41,10 +43,12 @@ namespace Pal3.Game.MiniGames
             {
                 if (input.PointerFromTouch)
                     _virtualPropPointer = true;
-                else if (!_aimOnly && (!_lastPropPointer.HasValue || pointer.Value != _lastPropPointer.Value))
+                else if (!_aimOnly && pointer != _lastPropPointer)
                 {
                     Vector2 ndc = PointerPropNdc(pointer.Value);
-                    if (InsidePropView(ndc))
+                    if (IsOverControl(pointer.Value))
+                        _virtualPropPointer = true;
+                    else if (InsidePropView(ndc))
                     {
                         _virtualPropPointer = false;
                         _virtualPropNdc = ndc; // UI Use retains the last in-view target.
@@ -72,18 +76,28 @@ namespace Pal3.Game.MiniGames
 
         private static bool InsidePropView(Vector2 ndc) => ndc.x >= -1f && ndc.x <= 1f && ndc.y >= -1f && ndc.y <= 1f;
 
+        private UnityEngine.Camera PointerCamera => _screen.IsManual ? _screen.Canvas.worldCamera : null;
+
         private Vector2 PointerPropNdc(Vector2 pointer)
         {
-            Canvas canvas = _screen.Canvas;
-            UnityEngine.Camera camera = canvas.renderMode == RenderMode.ScreenSpaceOverlay ? null : canvas.worldCamera;
-            RectTransformUtility.ScreenPointToLocalPointInRectangle(_screen.Board, pointer, camera, out Vector2 boardPoint);
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(_screen.Board, pointer, PointerCamera, out Vector2 boardPoint);
             return _stage.ProjectionNdc(boardPoint);
+        }
+
+        private bool IsOverControl(Vector2 pointer)
+        {
+            // Keep the last field target when a mouse moves onto a button.
+            var camera = PointerCamera;
+            foreach (var button in _buttons)
+                if (button.isActiveAndEnabled &&
+                    RectTransformUtility.RectangleContainsScreenPoint((RectTransform)button.transform, pointer, camera))
+                    return true;
+            return false;
         }
 
         private void PrimaryFromButton()
         {
-            // The button is outside the view. Mouse/touch clicks on its rect
-            // must use the selected cursor, never project the button position.
+            // Mouse/touch clicks use the selected cursor, never the button position.
             _useVirtualPropTarget = true;
             if (!_editing)
                 _virtualPropPointer = true;

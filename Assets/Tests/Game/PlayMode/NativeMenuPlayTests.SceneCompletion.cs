@@ -10,6 +10,8 @@ namespace Pal3.Game.Tests
     using Core.Command.SceCommands;
     using Command.Extensions;
     using Core.Primitives;
+    using Core.DataReader.Pol;
+    using Engine.Core.Abstraction;
     using Actor.Controllers;
     using Core.Contract.Enums;
     using Dev;
@@ -30,6 +32,82 @@ namespace Pal3.Game.Tests
 
     public sealed partial class NativeMenuPlayTests
     {
+#if PAL3
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator M25CorridorRoofJoinsAtTheCrossbeamWithoutChangingCachedGeometry()
+        {
+            yield return BootAndEnter();
+            GameScene scene = LoadMazeWithoutCombatNpcs("m25", "2");
+            var (roof, _) = ((PolFile, ITextureResourceProvider))Field(scene, "ScenePolyMesh");
+            var source = Get<Data.GameResourceProvider>().GetGameResourceFile<PolFile>(@"m25.cpk\2\2.pol");
+            int panel = System.Array.FindIndex(roof.NodeDescriptions, node => node.Name == "Box1541");
+            int neighbor = System.Array.FindIndex(roof.NodeDescriptions, node => node.Name == "Box1579");
+            Assert.That(panel, Is.GreaterThanOrEqualTo(0));
+            Assert.That(neighbor, Is.GreaterThanOrEqualTo(0));
+
+            var original = source.Meshes[panel].VertexInfo;
+            var adjusted = roof.Meshes[panel].VertexInfo;
+            var adjacent = roof.Meshes[neighbor].VertexInfo.GameBoxPositions;
+            float seam = adjacent.Max(position => position.Z);
+            Assert.That(original.GameBoxPositions.Min(position => position.Z), Is.EqualTo(299.48f).Within(.01f));
+            Assert.That(seam, Is.EqualTo(366.75f).Within(.01f));
+            Assert.That(roof.Meshes[panel].GameBoxBoundsMin.Z, Is.EqualTo(seam).Within(.001f));
+            Assert.That(adjusted.GameBoxPositions.Min(position => position.Z), Is.EqualTo(seam).Within(.001f));
+            Assert.That(adjusted.GameBoxPositions.Max(position => position.Z), Is.EqualTo(543.49f).Within(.01f));
+            foreach (var vertex in adjusted.GameBoxPositions.Where(position => Mathf.Abs(position.Z - seam) < .001f))
+                Assert.That(adjacent.Any(other => GameBoxVector3.Distance(vertex, other) < .001f), Is.True, "Unmatched roof seam vertex " + vertex);
+            Assert.That(adjusted.Uvs, Is.SameAs(original.Uvs));
+            Assert.That(source.Meshes[panel].GameBoxBoundsMin.Z, Is.EqualTo(299.48f).Within(.01f));
+            Assert.That(roof.Meshes[panel].Textures, Is.SameAs(source.Meshes[panel].Textures));
+            Assert.That(roof.Meshes[neighbor].VertexInfo.GameBoxPositions, Is.SameAs(source.Meshes[neighbor].VertexInfo.GameBoxPositions));
+        }
+#elif PAL3A
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ShushanRoadSaveDiscFollowsTheRampAndKeepsItsTiltAfterReload()
+        {
+            yield return BootAndEnter();
+            using var slots = new SceneStorageSlotScope();
+            using var restricted = new MazeSavingScope(false);
+            GameScene scene = LoadMazeWithoutCombatNpcs("m10", "2");
+            var (point, player) = PositionForSavingPoint(scene, 2.9f, 4f, (candidate, _) => candidate.ObjectInfo.Id == 38);
+            CheckDisc(point);
+
+            var saves = Get<SaveManager>();
+            var menu = Get<MainMenu>();
+            Assert.That(saves.CanSave(), Is.False);
+            Pal3.Instance.Execute(new PlayerInteractionRequest { PreferNearbySavingPoint = true });
+            yield return Wait(() => menu.IsOpen, "Approach the save point on the ramp");
+            Assert.That(saves.NativeSystemSaveEnabled, Is.True);
+            Assert.That(saves.SaveGameStateToSlot(99), Is.True);
+            var card = saves.GetSlotCardData(99);
+            Assert.That(card.Readable, Is.True);
+            Vector3 savedPosition = player.Transform.Position;
+            menu.CloseServiceMenu();
+            Assert.That(saves.CanSave(), Is.False);
+
+            LoadMazeWithoutCombatNpcs("m02", "1");
+            Assert.That(saves.TryLoadSlot(99, card.Revision, menu.HideMenu, out bool changed), Is.True);
+            Assert.That(changed, Is.False);
+            yield return Wait(() => !saves.IsRestoring, "Restore the ramp save");
+            GameScene restored = Get<SceneManager>().GetCurrentScene();
+            Assert.That(restored.GetSceneInfo().Is("m10", "2"), Is.True);
+            Assert.That(Vector3.Distance(restored.GetActorGameEntity(0).Transform.Position, savedPosition), Is.LessThan(.05f));
+            CheckDisc(restored.GetSceneObject(38));
+
+            static void CheckDisc(SceneObject owner)
+            {
+                Assert.That(owner.ObjectInfo.GameBoxZRotation, Is.EqualTo(14f));
+                var effect = owner.GetGameEntity().GetComponent<SavingPointEffect>();
+                Assert.That(effect, Is.Not.Null);
+                var disc = effect.transform.Find("Save point disc");
+                Assert.That(disc, Is.Not.Null);
+                Assert.That(disc.up.x, Is.EqualTo(Mathf.Sin(14f * Mathf.Deg2Rad)).Within(.001f));
+                Assert.That(disc.up.y, Is.EqualTo(Mathf.Cos(14f * Mathf.Deg2Rad)).Within(.001f));
+                Assert.That(disc.up.z, Is.EqualTo(0f).Within(.001f));
+            }
+        }
+#endif
+
         [UnityTest, Category("LocalGameData")]
         public IEnumerator SceneCompletionBattleSuspensionKeepsSavePointHiddenAndFreezesItsClock()
         {
@@ -226,11 +304,26 @@ namespace Pal3.Game.Tests
             int speed = Get<PlayerProgressManager>().GetMaximumAttributes(0)[(int)ActorAttributeType.Speed];
             crafting.OpenWishPool();
             yield return null;
-            ButtonFor("投入 100 文").onClick.Invoke();
+            var donation = ButtonFor("投入 100 文");
+            var text = donation.GetComponentInChildren<TMPro.TextMeshProUGUI>();
+            text.ForceMeshUpdate();
+            Assert.That(text.isTextTruncated, Is.False);
+            Assert.That(text.textInfo.characterInfo[text.textInfo.characterCount - 1].character, Is.EqualTo('文'));
+            donation.onClick.Invoke();
             Assert.That(Get<InventoryManager>().GetTotalMoney(), Is.EqualTo(money - 100));
             Assert.That(crafting.Capture().WishPoolMoney, Is.EqualTo(5000));
             Capture(View(), "SceneCompletion-wish-reward");
-            ButtonFor("速增加 2").onClick.Invoke();
+            var touch = CreateTestDevice<Touchscreen>();
+            try
+            {
+                yield return null;
+                yield return Activate(ButtonFor("速增加 2"), "touch");
+            }
+            finally
+            {
+                InputSystem.RemoveDevice(touch);
+            }
+
             Assert.That(Get<MainMenu>().IsOpen, Is.False);
             Assert.That(Get<PlayerProgressManager>().GetMaximumAttributes(0)[(int)ActorAttributeType.Speed], Is.EqualTo(speed + 2));
             crafting.OpenWishPool();
@@ -279,8 +372,11 @@ namespace Pal3.Game.Tests
             {
                 var label = choice.GetComponentInChildren<TMPro.TextMeshProUGUI>();
                 label.ForceMeshUpdate();
-                Assert.That(label.textInfo.characterInfo.Take(label.textInfo.characterCount).Any(character => character.isVisible), Is.True,
-                    "Native 20-pixel rows must render their choice labels: " + label.text);
+                Assert.That(label.isTextTruncated, Is.False);
+                Assert.That(label.textInfo.characterInfo.Take(label.textInfo.characterCount).Any(character => character.isVisible), Is.True);
+                Assert.That(choice.image.sprite, Is.Not.Null);
+                Assert.That(choice.colors.normalColor.a, Is.GreaterThan(.5f), label.text);
+                Assert.That(choice.image.rectTransform.rect.height, Is.GreaterThanOrEqualTo(40f));
             }
             var renderers = fairy.GetComponentsInChildren<Renderer>();
             Assert.That(renderers, Is.Not.Empty);

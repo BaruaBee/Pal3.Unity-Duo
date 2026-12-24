@@ -168,7 +168,7 @@ namespace Pal3.BattleEditor
                     _paintedAbilityRevision = _presenter.MenuViewRevision;
                     _paintedRowHeight = rowHeight * _pageScale;
                     GUIStyle availableStyle = BattleHudCanvas.LabelStyle(13, new Color(5 / 255f, 5 / 255f, 0));
-                    GUIStyle deniedStyle = BattleHudCanvas.LabelStyle(13, new Color(.22f, .26f, .24f));
+                    GUIStyle deniedStyle = BattleHudCanvas.LabelStyle(13, new Color(.26f, .29f, .27f));
                     int firstVisible = Math.Max(0, Mathf.FloorToInt(_listScroll.y / rowHeight));
                     int visibleEnd = Mathf.CeilToInt((_listScroll.y + list.height) / rowHeight);
                     int lastVisibleExclusive = Math.Min(abilities.Count, visibleEnd);
@@ -246,7 +246,7 @@ namespace Pal3.BattleEditor
                 BattleHudAbility described = highlightedIndex >= 0 ? abilities[highlightedIndex] : null;
                 string description = abilities.Count == 0 ? "此分类没有可用条目" : described != null ? Description(described) : "";
                 string tooltip = described != null ? BattleHudDenialText.ForAbility(_battle, _presenter, described, detailed: true) ?? description : description;
-                DrawDescription(description, tooltip, panel, item);
+                DrawDescription(description, tooltip, panel, item || described?.Denied != null);
             }
         }
 
@@ -273,13 +273,13 @@ namespace Pal3.BattleEditor
         private string _descriptionTooltip;
         private Rect _descriptionRect;
 
-        private void DrawDescription(string text, string tooltip, Rect panel, bool item)
+        private void DrawDescription(string text, string tooltip, Rect panel, bool opaque)
         {
             Rect area = BattleHudText.DescriptionBounds(_presenter.Page, _layout.IsPal3A);
             area.position += panel.position;
             const int size = BattleHudText.DescriptionFontSize;
             GUIStyle style = BattleHudCanvas.LabelStyle(size,
-                item ? new Color(5 / 255f, 5 / 255f, 0) : new Color(0, 0, 0, 0x90 / 255f), tight: true);
+                opaque ? new Color(5 / 255f, 5 / 255f, 0) : new Color(0, 0, 0, 0x90 / 255f), tight: true);
             _descriptionText = text;
             _descriptionTooltip = tooltip;
             _descriptionRect = new Rect(_pageOffset + area.position * _pageScale, area.size * _pageScale);
@@ -299,10 +299,14 @@ namespace Pal3.BattleEditor
         private string Description(BattleHudAbility row)
         {
             BattleAbilityDefinition ability = row.Definition;
+            string denied = BattleHudDenialText.ForAbility(_battle, _presenter, row);
+            if (denied != null)
+                return denied;
+            if (ability.IsEquipmentThrow)
+                return BattleHudText.EquipmentThrowDescription(ability.EquipmentThrowHpDelta);
             string text = ability.IsItem ? _data.Database.GameItemInfos.TryGetValue(ability.Id, out var item) ? item.Description : "" :
                 _data.Database.SkillInfos.TryGetValue(ability.Id, out var skill) ? skill.Description : "";
-            string denied = BattleHudDenialText.ForAbility(_battle, _presenter, row);
-            return denied ?? BattleHudText.Description(text);
+            return BattleHudText.Description(text);
         }
 
     }

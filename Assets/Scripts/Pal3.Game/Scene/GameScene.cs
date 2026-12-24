@@ -38,6 +38,7 @@ namespace Pal3.Game.Scene
     using Engine.Services;
     using Engine.Utilities;
     using Rendering.Toon;
+    using Rendering.Water;
     using Rendering.Material;
     using Rendering.Renderer;
     using SceneObjects;
@@ -48,6 +49,7 @@ namespace Pal3.Game.Scene
     using Color = Core.Primitives.Color;
 
     public sealed partial class GameScene : SceneBase,
+        ICommandExecutor<PlayerActorTilePositionUpdatedNotification>,
         ICommandExecutor<SceneActivateObjectCommand>,
         ICommandExecutor<SceneRefreshAntiqueDisplayCommand>,
         ICommandExecutor<SceneEnablePlaneFogCommand>,
@@ -84,6 +86,19 @@ namespace Pal3.Game.Scene
         private readonly Light[] _shadowCandidates = new Light[SettingsBase.MaximumFireShadowBudget];
         private readonly float[] _shadowCandidateScores = new float[SettingsBase.MaximumFireShadowBudget];
         private float _mainLightIntensity;
+
+        internal Transform StaticSceneModelRoot => _sceneModel != null ? _sceneModel.transform : null;
+
+        internal WaterSceneStyle WaterStyle
+        {
+            get; private set;
+        }
+
+        internal WaterWake WaterWake
+        {
+            get; set;
+        }
+
         private GameSettings _lightingSettings;
         private UnityEngine.Camera _lightingCamera;
         private ToonCameraLighting _cameraLighting;
@@ -91,13 +106,15 @@ namespace Pal3.Game.Scene
         private bool _isNight;
         private bool _isIndoors;
         private bool _lightingDirty = true;
-        private bool _enhancedFire;
         private float _nextFireUpdate;
 
         private readonly List<IGameEntity> _navMeshEntities = new();
 
         private readonly HashSet<int> _activatedSceneObjects = new();
         private readonly HashSet<SceneObject> _activatedSceneObjectAllocations = new();
+        private readonly List<int> _trapIds = new();
+        private TrapObject _contactTrap;
+        private readonly List<JumpableAreaObject> _activeJumpAreas = new();
         private readonly Dictionary<int, IGameEntity> _actorEntities = new();
 
         private HashSet<int> _sceneObjectIdsToNotLoadFromSaveState;
@@ -107,6 +124,7 @@ namespace Pal3.Game.Scene
         private SceneStateManager _sceneStateManager;
         private bool _usesToonRendering;
 #if PAL3A
+        private bool _pendingWenHuiReveal;
         private readonly Guid _nativeDoorControlOwner = Guid.NewGuid();
         private SceneObject _nativeDoorControlSource;
 
@@ -131,6 +149,7 @@ namespace Pal3.Game.Scene
             CancelNativePaperweightSelection();
             CanInitializeNativeObjectOwnership = false;
 #endif
+            DetachScenePacks();
             SetLightingActive(false);
             if (_lightingSettings != null)
                 _lightingSettings.OnGameSettingsChanged -= OnLightingSettingsChanged;
@@ -161,6 +180,10 @@ namespace Pal3.Game.Scene
                 if (_activatedSceneObjectAllocations.Contains(sceneObject))
                     sceneObject.Deactivate();
             _activatedSceneObjectAllocations.Clear();
+            _activeJumpAreas.Clear();
+            _trapIds.Clear();
+            _contactTrap = null;
+            JumpAreaRefreshPending = false;
             _activatedSceneObjects.Clear();
             foreach (SceneObject sceneObject in SceneObjectAllocations)
             {
@@ -245,7 +268,6 @@ namespace Pal3.Game.Scene
 
             _isNight = IsNightScene();
             _isIndoors = ScnFile.SceneInfo.SceneType == SceneType.InDoor;
-            _enhancedFire = _isNight && _lightingSettings?.ToonNightFireBoost == true;
             Color actorTintColor = Color.White;
             if (_isNight)
             {
@@ -261,6 +283,7 @@ namespace Pal3.Game.Scene
             SetupNavMesh();
             if (_usesToonRendering)
             {
+                AttachScenePacks();
                 SetupEnvironmentLighting(address);
             }
             EngineLogger.Log($"SkyBox + NavMesh initialized in {timer.ElapsedMilliseconds} ms");
@@ -421,14 +444,78 @@ namespace Pal3.Game.Scene
             return _actorEntities;
         }
 
+        internal bool HasTraps => _trapIds.Count > 0;
+
+        internal TrapObject FindTrap(int layer, Vector2Int tile, Vector3 position)
+        {
+#if PAL3
+            if (!HasTraps)
+                return null;
+
+            // SceneMapObj stores one owner per tile. In M06/2 the later jump
+            // area covers parts of the trap rectangles, including takeoff tiles.
+            var map = ServiceLocator.Instance.Get<GameSystems.Minimap.MinimapManager>().GetInteractionNavigationMap(this, refresh: false);
+            if (map == null || !map.TryGetObjectOwnerId(layer, tile.x, tile.y, out int id))
+                return null;
+            return GetSceneObject(id) is TrapObject trap && trap.Contains(layer, tile, position) ? trap : null;
+#elif PAL3A
+            foreach (int id in _trapIds)
+            {
+                if (GetSceneObject(id) is TrapObject trap && trap.Contains(layer, tile, position))
+                    return trap;
+            }
+            return null;
+#endif
+        }
+
+        public void Execute(PlayerActorTilePositionUpdatedNotification notification)
+        {
+            int layer = notification.LayerIndex;
+            if (_trapIds.Count == 0)
+                return;
+            Vector2Int tile = new(notification.TileXPosition, notification.TileYPosition);
+            if (layer < 0 || layer >= Tilemap.GetLayerCount() || !Tilemap.TryGetTile(tile, layer, out _))
+            {
+                _contactTrap = null;
+                return;
+            }
+            UpdateTrapContact(layer, tile, notification.WorldPosition ?? Tilemap.GetWorldPosition(tile, layer), notification.MovedByScript);
+        }
+
+        internal void UpdateTrapContact(int layer, Vector2Int tile, Vector3 position, bool movedByScript)
+        {
+            // Scripted travel can leave a trap, but cannot trigger or consume
+            // a new contact before control returns to the player.
+            if (movedByScript)
+            {
+                if (_contactTrap != null && !ReferenceEquals(_contactTrap, FindTrap(layer, tile, position)))
+                    _contactTrap = null;
+                return;
+            }
+            TrapObject next = FindTrap(layer, tile, position);
+            if (ReferenceEquals(_contactTrap, next))
+                return;
+            _contactTrap = next;
+            next?.Enter(this);
+        }
+
+        internal bool JumpAreaRefreshPending
+        {
+            get; private set;
+        }
+
+        internal void UpdateJumpAreaContacts(int layerIndex, Vector2Int tile, bool movedByScript)
+        {
+            JumpAreaRefreshPending = movedByScript && _activeJumpAreas.Count > 0;
+            foreach (JumpableAreaObject area in _activeJumpAreas)
+                area.UpdateContact(layerIndex, tile, movedByScript);
+        }
+
         public bool IsPositionInsideJumpableArea(int layerIndex, Vector2Int tilePosition, Vector2Int? origin = null)
         {
-            foreach (SceneObject sceneObject in _activatedSceneObjectAllocations)
+            foreach (JumpableAreaObject area in _activeJumpAreas)
             {
-                if (sceneObject.ObjectInfo.Type == SceneObjectType.JumpableArea &&
-                    layerIndex == sceneObject.ObjectInfo.LayerIndex &&
-                    sceneObject.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(tilePosition.x, tilePosition.y) &&
-                    (!origin.HasValue || sceneObject.ObjectInfo.TileMapTriggerRect.IsPointInsideRect(origin.Value.x, origin.Value.y)))
+                if (area.Contains(layerIndex, tilePosition, origin))
                 {
                     return true;
                 }
@@ -439,6 +526,8 @@ namespace Pal3.Game.Scene
 
         internal void PrepareRoomTransition(ScnSceneInfo next)
         {
+            // Release renderer overrides before the original model can be reused.
+            DetachScenePacks();
             _resourceProvider.RoomCache.BeginUnload(ScnFile.SceneInfo, next, ScenePolyMesh.PolFile,
                 _sceneModel, _usesToonRendering && HasOpaqueToonWater(ScnFile.SceneInfo));
         }
@@ -539,6 +628,7 @@ namespace Pal3.Game.Scene
         private void SetupEnvironmentLighting((string City, string Scene) address)
         {
             var (rotation, color, intensity) = ToonSceneLighting.Resolve(address, ScnFile.SceneInfo, _isNight, _isIndoors);
+            WaterStyle = WaterSceneStyle.Resolve(address, color.ToUnityColor(), _isNight, _isIndoors);
             _mainLightIntensity = intensity;
             _mainLight = ToonLighting.CreateKey(transform, rotation, color.ToUnityColor(), intensity,
                 _lightingSettings.ToonRealtimeShadows ? _lightingSettings.ToonShadowStrength : 0f);
@@ -579,6 +669,10 @@ namespace Pal3.Game.Scene
 
         private void OnLightingSettingsChanged(string propertyName)
         {
+            if (propertyName == nameof(GameSettings.ToonSceneDetails))
+            {
+                ShowDetails(_lightingSettings.ToonSceneDetails);
+            }
             _lightingDirty = true;
             _nextFireUpdate = 0f;
         }
@@ -594,7 +688,6 @@ namespace Pal3.Game.Scene
 
             if (_lightingDirty)
             {
-                _enhancedFire = _isNight && _lightingSettings.ToonNightFireBoost;
                 float contrast = _lightingSettings.ToonEnvironmentContrast
                     ? _lightingSettings.ToonEnvironmentContrastStrength : 0f;
                 _mainLight.intensity = _mainLightIntensity * (_isNight && _isIndoors ? Mathf.Lerp(1f, 0.65f, contrast) : 1f);
@@ -602,28 +695,30 @@ namespace Pal3.Game.Scene
                 foreach (Light light in _fireLights.Values)
                 {
                     if (light != null)
-                        ToonLighting.ConfigureFireFill(light, _enhancedFire, _isIndoors, _lightingSettings);
+                        ToonLighting.ConfigureFireFill(light, _isNight, _isIndoors, _lightingSettings);
                 }
                 _lightingDirty = false;
             }
 
-            bool fireShadows = _lightingSettings.ToonRealtimeShadows && _lightingSettings.ToonFireLighting &&
-                               _lightingSettings.ToonFireShadows && _lightingSettings.ToonShadowStrength > 0f &&
-                               _lightingSettings.ToonFireIntensityScale > 0f && _lightingSettings.ToonFireRangeScale > 0f;
-            if (fireShadows && _lightingSettings.ToonFireShadowBudget > 0)
-                SelectFireShadows();
-            else
+            int budget = _lightingSettings.ActiveFireShadowBudget;
+            if (budget == 0 || _fireLights.Count == 0)
+            {
                 ClearFireShadows();
+                // Adding a light, resuming the scene or changing lighting settings wakes selection.
+                _nextFireUpdate = float.PositiveInfinity;
+                return;
+            }
+
+            SelectFireShadows(budget);
         }
 
-        private void SelectFireShadows()
+        private void SelectFireShadows(int budget)
         {
             GeometryUtility.CalculateFrustumPlanes(_lightingCamera, _fireFrustum);
             Transform cameraTransform = _lightingCamera.transform;
             Vector3 cameraPosition = cameraTransform.position;
             Vector3 forward = cameraTransform.forward;
             float shadowDistance = UniversalRenderPipeline.asset.shadowDistance;
-            int budget = _lightingSettings.ToonFireShadowBudget;
             Array.Clear(_shadowCandidates, 0, _shadowCandidates.Length);
             Array.Fill(_shadowCandidateScores, float.PositiveInfinity);
             foreach (Light light in _fireLights.Values)
@@ -632,12 +727,13 @@ namespace Pal3.Game.Scene
                     continue;
 
                 Vector3 position = light.transform.position;
-                if (!IsFireInView(position, light.range) ||
-                    (position - cameraPosition).sqrMagnitude > Mathf.Pow(shadowDistance + light.range, 2f))
+                Vector3 toLight = position - cameraPosition;
+                float range = light.range;
+                float reach = shadowDistance + range;
+                if (toLight.sqrMagnitude > reach * reach || !IsFireInView(position, range))
                     continue;
 
                 // Prefer coverage near the middle of the shot, including fires just beyond the frame.
-                Vector3 toLight = position - cameraPosition;
                 float depth = Vector3.Dot(toLight, forward);
                 float lateral = (toLight - depth * forward).sqrMagnitude;
                 float score = lateral / Mathf.Max(depth * depth, 1f) + Mathf.Abs(depth) * 0.005f;
@@ -697,23 +793,23 @@ namespace Pal3.Game.Scene
         {
             foreach (SceneObject sceneObject in SceneObjectAllocations)
             {
+                var info = sceneObject.ObjectInfo;
+                // Resolve by ID at contact time, including after checkpoint rebuilds.
+                if (sceneObject is TrapObject && ReferenceEquals(GetSceneObject(info.Id), sceneObject))
+                    _trapIds.Add(info.Id);
 #if PAL3A
-                if (sceneObject is TrapObject { HasPersistentTrigger: true } trap &&
-                    ReferenceEquals(GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject))
-                    trap.AttachRoomTrigger(this);
-
-                if (TryGetTitleStatueActivation(sceneObject.ObjectInfo.Id, out bool statueActive))
+                if (TryGetProgressActivation(info, out bool progressActive))
                 {
-                    if (statueActive)
+                    if (progressActive)
                         ActivateSceneObjectAllocation(sceneObject, restoreRuntimePose: false);
                     continue;
                 }
 #endif
-                if (ReferenceEquals(GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject) &&
-                    !sceneObject.UsesNativeScriptMovementRestore && !_sceneObjectIdsToNotLoadFromSaveState.Contains(sceneObject.ObjectInfo.Id) &&
+                if (ReferenceEquals(GetSceneObject(info.Id), sceneObject) &&
+                    !sceneObject.UsesNativeScriptMovementRestore && !_sceneObjectIdsToNotLoadFromSaveState.Contains(info.Id) &&
                     _sceneStateManager.TryGetSceneObjectStateOverride(ScnFile.SceneInfo.CityName,
                         ScnFile.SceneInfo.SceneName,
-                        sceneObject.ObjectInfo.Id,
+                        info.Id,
                         out SceneObjectStateOverride state) && state.IsActivated.HasValue)
                 {
                     if (state.IsActivated.Value)
@@ -721,7 +817,7 @@ namespace Pal3.Game.Scene
                         ActivateSceneObjectAllocation(sceneObject, restoreRuntimePose: false);
                     }
                 }
-                else if (sceneObject.ObjectInfo.InitActive == 1)
+                else if (info.InitActive == 1)
                 {
                     ActivateSceneObjectAllocation(sceneObject, restoreRuntimePose: false);
                 }
@@ -729,8 +825,19 @@ namespace Pal3.Game.Scene
         }
 
 #if PAL3A
-        private bool TryGetTitleStatueActivation(int id, out bool active)
+        private bool TryGetProgressActivation(in ScnObjectInfo info, out bool active)
         {
+            int id = info.Id;
+            // PAL3A 41ECE9 reads the ten gift flags, independently of crafting
+            // success or the saved room activation, for every Shushan garden.
+            if (id is >= 60 and <= 69 && info.Type == SceneObjectType.General &&
+                string.Equals(info.Name, "jc57.pol", StringComparison.OrdinalIgnoreCase) &&
+                ScnFile.SceneInfo.IsCity("q02"))
+            {
+                active = id - 60 < ServiceLocator.Instance.Get<GameSystems.Special.CraftingManager>().ReceivedFlowerSeedCount;
+                return true;
+            }
+
             active = false;
             if (id != 163 || !ScnFile.SceneInfo.Is("q01", "q01"))
                 return false;
@@ -825,8 +932,8 @@ namespace Pal3.Game.Scene
                 throw new InvalidOperationException("The scene object allocation changed during restore.");
             bool active = scriptRestore != null ? authored.InitActive == 1 : state?.IsActivated ?? info.InitActive == 1;
 #if PAL3A
-            if (TryGetTitleStatueActivation(id, out bool statueActive))
-                active = statueActive;
+            if (TryGetProgressActivation(authored, out bool progressActive))
+                active = progressActive;
 #endif
             if (active)
                 ActivateSceneObjectAllocation(restored, restoreRuntimePose: false);
@@ -998,13 +1105,18 @@ namespace Pal3.Game.Scene
 
             if (_usesToonRendering)
             {
+                if (_lightingSettings.ToonWaterReflection &&
+                    (sceneObject.GetPolyModelRenderer() != null || sceneObject.GetCvdModelRenderer() != null))
+                {
+                    NotifyWaterSceneGeometryChanged();
+                }
                 if (sceneObject.GraphicsEffectType == GraphicsEffectType.Fire &&
                     sceneObjectGameEntity.GetComponent<FireEffect>() is { } fireEffect &&
                     !fireEffect.EffectGameEntity.IsNullOrDisposed())
                 {
                     var yOffset = EffectConstants.FireEffectInfo[fireEffect.FireEffectType].lightSourceYOffset;
                     var parent = (Transform)fireEffect.EffectGameEntity.Transform.NativeObject;
-                    var light = ToonLighting.CreateFireFill(parent, yOffset, _enhancedFire, _isIndoors, _lightingSettings);
+                    var light = ToonLighting.CreateFireFill(parent, yOffset, _isNight, _isIndoors, _lightingSettings);
                     light.enabled = _mainLight.enabled;
                     _fireLights.Add(sceneObject, light);
                     _nextFireUpdate = 0f;
@@ -1013,9 +1125,14 @@ namespace Pal3.Game.Scene
 
 #if PAL3
             Tilemap?.SetMonsterBarrier(sceneObject, true);
-            Tilemap?.SetPlayerBarrier(sceneObject, true);
 #endif
+            Tilemap?.SetPlayerBarrier(sceneObject, true);
             _activatedSceneObjectAllocations.Add(sceneObject);
+            if (sceneObject is JumpableAreaObject area)
+            {
+                _activeJumpAreas.Add(area);
+                JumpAreaRefreshPending = true;
+            }
             if (ReferenceEquals(GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject))
                 _activatedSceneObjects.Add(sceneObject.ObjectInfo.Id);
         }
@@ -1038,6 +1155,8 @@ namespace Pal3.Game.Scene
 #endif
                 return;
             }
+            if (sceneObject is JumpableAreaObject area)
+                _activeJumpAreas.Remove(area);
             if (ReferenceEquals(GetSceneObject(sceneObject.ObjectInfo.Id), sceneObject))
                 _activatedSceneObjects.Remove(sceneObject.ObjectInfo.Id);
 
@@ -1053,8 +1172,8 @@ namespace Pal3.Game.Scene
 
 #if PAL3
             Tilemap?.SetMonsterBarrier(sceneObject, false);
-            Tilemap?.SetPlayerBarrier(sceneObject, false);
 #endif
+            Tilemap?.SetPlayerBarrier(sceneObject, false);
             sceneObject.Deactivate();
         }
 
@@ -1244,6 +1363,27 @@ namespace Pal3.Game.Scene
                 return;
 
             bool active = command.IsActive == 1;
+#if PAL3A
+            // M14/1006 stages the human behind a shell before the snake
+            // reaches it. Wide screens expose both forms during the dialogue.
+            if (ScnFile.SceneInfo.Is("m14", "4"))
+            {
+                const int snakeId = 15;
+                const int wenHui = (int)PlayerActorId.WenHui;
+                if (command.ActorId == wenHui)
+                {
+                    _pendingWenHuiReveal = active && GetActor(snakeId) is { IsActive: true, Name: "520" } &&
+                        actorGameEntity.GetComponent<ActorMovementController>().GetTilePosition() == new Vector2Int(86, 23);
+                    if (_pendingWenHuiReveal)
+                        return;
+                }
+                else if (command.ActorId == snakeId && !active && _pendingWenHuiReveal)
+                {
+                    _pendingWenHuiReveal = false;
+                    GetActorGameEntity(wenHui).GetComponent<ActorController>().IsActive = true;
+                }
+            }
+#endif
             actorGameEntity.GetComponent<ActorController>().IsActive = active;
             ScnNpcInfo actor = Actors[command.ActorId].Info;
             if (actor.Type == ActorType.CombatNpc && actor.MonsterCanRespawn == 0)

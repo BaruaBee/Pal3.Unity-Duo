@@ -17,6 +17,7 @@ namespace Pal3.Game.Video
     using Engine.Logging;
     using Input;
     using Script.Waiter;
+    using Settings;
     using State;
     using UnityEngine;
     using UnityEngine.InputSystem;
@@ -25,6 +26,7 @@ namespace Pal3.Game.Video
 
     public sealed partial class VideoManager : IDisposable,
         ICommandExecutor<PlayVideoCommand>,
+        ICommandExecutor<SettingChangedNotification>,
         ICommandExecutor<GameStateChangedNotification>,
         ICommandExecutor<ResetGameStateCommand>
     {
@@ -33,6 +35,7 @@ namespace Pal3.Game.Video
             internal readonly GameState ReturnState;
             internal readonly WaitUntilCanceled Waiter = new();
             internal VideoPlayer Player;
+            internal VideoFrameLayout Layout;
             internal BinkVideoPlayer BinkPlayer;
             internal RenderTexture BinkTargetTexture;
             internal RawImage Image;
@@ -58,6 +61,7 @@ namespace Pal3.Game.Video
         private readonly Canvas _videoPlayerUI;
         private readonly GameObject _videoBackground;
         private readonly Action<string> _onPlay;
+        private readonly GameSettings _settings;
         private Playback _playback;
         private bool _disposed;
 
@@ -69,7 +73,8 @@ namespace Pal3.Game.Video
             Canvas videoPlayerUI,
             VideoPlayer videoPlayer,
             Action<string> onPlay = null,
-            TMPro.TMP_FontAsset menuFont = null)
+            TMPro.TMP_FontAsset menuFont = null,
+            GameSettings settings = null)
         {
             _resourceProvider = Requires.IsNotNull(resourceProvider, nameof(resourceProvider));
             _gameStateManager = Requires.IsNotNull(gameStateManager, nameof(gameStateManager));
@@ -77,6 +82,7 @@ namespace Pal3.Game.Video
             _videoPlayerUI = Requires.IsNotNull(videoPlayerUI, nameof(videoPlayerUI));
             _videoPlayerTemplate = Requires.IsNotNull(videoPlayer, nameof(videoPlayer));
             _onPlay = onPlay;
+            _settings = settings;
             _videoPlayerUI.enabled = false;
             _videoBackground = new GameObject("Video black background", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image))
             {
@@ -99,6 +105,27 @@ namespace Pal3.Game.Video
             _videoPlayerTemplate.enabled = false;
             _inputActions.VideoPlaying.SkipVideo.performed += SkipVideoPerformed;
             CommandExecutorRegistry<ICommand>.Instance.Register(this);
+        }
+
+        private float MovieVolume => _settings?.SfxVolume ?? 1f;
+
+        public void Execute(SettingChangedNotification command)
+        {
+            if (command.SettingName != nameof(GameSettings.SfxVolume) || _playback == null || !AudioPlaybackEnabled)
+                return;
+
+            if (_playback.BinkPlayer != null)
+                _playback.BinkPlayer.SetVolume(MovieVolume);
+            else if (_playback.Player != null && _playback.Player.isPrepared)
+                SetDirectVolume(_playback.Player);
+        }
+
+        private void SetDirectVolume(VideoPlayer player)
+        {
+            if (player.audioOutputMode != VideoAudioOutputMode.Direct || !player.canSetDirectAudioVolume)
+                return;
+            for (ushort track = 0; track < player.audioTrackCount && track < player.controlledAudioTrackCount; track++)
+                player.SetDirectAudioVolume(track, MovieVolume);
         }
 
         public void Dispose()
@@ -194,6 +221,7 @@ namespace Pal3.Game.Video
                     {
                         try
                         {
+                            SetDirectVolume(player);
                             player.Play();
                         }
                         catch (Exception exception)
@@ -209,6 +237,10 @@ namespace Pal3.Game.Video
                         if (failure == null && player != null && player.texture != null && player.frame >= 0)
                         {
                             BindVideoTexture(playback, player.texture);
+                            string extension = Path.GetExtension(path);
+                            if (playback.Fitter != null && (extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase) ||
+                                extension.Equals(".webm", StringComparison.OrdinalIgnoreCase)))
+                                playback.Layout = VideoFrameLayout.Create(player, playback.Image);
                             playback.Started = true;
                             yield break;
                         }
@@ -258,7 +290,7 @@ namespace Pal3.Game.Video
             binkPlayer.Play(
                 binkStream,
                 targetTexture,
-                volume: 1.0f,
+                volume: MovieVolume,
                 onCompleted: () =>
                 {
                     if (IsCurrent())
@@ -353,6 +385,8 @@ namespace Pal3.Game.Video
 
         private static void ReleasePlayer(Playback playback)
         {
+            playback.Layout?.Dispose();
+            playback.Layout = null;
             VideoPlayer player = playback.Player;
             playback.Player = null;
             if (player != null)

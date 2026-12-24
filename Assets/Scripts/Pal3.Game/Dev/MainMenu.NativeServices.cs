@@ -32,16 +32,19 @@ namespace Pal3.Game.Dev
         private const string NativeRawBtnPrefix = @"SubGame\HockShop\Control\rawbtn";
         private const string NativeRawBtnDisabled = @"SubGame\HockShop\Control\unrawbtn.tga";
         private const string NativeListFramePath = @"ui\GameMainUI\Equip\ListFrame.tga";
-        private const string NativeExitBtnPrefix = @"ui\GameMainUI\Communal\StpCtl\Exit";
-        private static readonly Rect NativeExitBtnRect = new(756, 548, 38, 48);
 #elif PAL3A
         private const string NativeRawBtnPrefix = @"ui\subgame\hockshop\control\rawbtn";
         private const string NativeRawBtnDisabled = @"ui\subgame\hockshop\control\unrawbtn.tga";
         private const string NativeListFramePath = @"ui\gamemainui\communal\listframe.tga";
-        private const string NativeExitBtnPrefix = @"ui\gamemainui\communal\stpctl\exit";
-        private static readonly Rect NativeExitBtnRect = new(736, 536, 64, 64);
 #endif
 
+        // StpCtl's exit is an end cap for the toolbar. Service pages need the standalone icon.
+        private const string NativeExitBtnPrefix = @"ui\Menu\Sub_Exit";
+        private static readonly Rect NativeExitBtnRect = new(748, 544, 44, 50);
+
+#if PAL3
+        private static readonly Rect NativeTradeWindowCrop = new(24, 196, 182, 208);
+#endif
         private const string NativeInfoFramePath = @"ui\GameMainUI\Communal\Info.tga";
         private const string NativeYesBtnPrefix = @"ui\GameMainUI\MUIDialog\Normal\Yes";
         private const string NativeNoBtnPrefix = @"ui\GameMainUI\MUIDialog\Normal\No";
@@ -203,9 +206,6 @@ namespace Pal3.Game.Dev
                     new Rect(4, 4, infoRect.width - 80f, contentH), 18, NativeLight, scroll.content);
             }
 
-            if (back != null)
-                NativeServiceExitButton(back);
-
             NativeComplete(preferred);
         }
 
@@ -242,7 +242,6 @@ namespace Pal3.Game.Dev
             _nativeView.Text("Hotel money", $"当前持有：{money} 文",
                 new Rect(card.x + 26, card.y + 232, card.width - 52, 26), 17, NativeLight);
 
-            NativeServiceExitButton(leaveAction);
             NativeComplete(preferred);
         }
 
@@ -279,12 +278,15 @@ namespace Pal3.Game.Dev
         }
 
 #if PAL3
+        private const string PawnshopGrades = "EDCBA";
         internal static readonly string[] PawnshopPeriods = { "长", "普通", "短" };
 
         internal sealed class NativePawnshopHomeModel
         {
             internal int Level;
             internal int Investment;
+            internal string NextServices;
+            internal bool Rested;
             internal string ModeName;
             internal int Money;
             internal string PeriodLabel;
@@ -327,42 +329,73 @@ namespace Pal3.Game.Dev
 
             Rect card = new(244, 72, 490, 386);
             NativePanel(card);
-            char grade = "EDCBA"[Math.Clamp(model.Level, 0, 4)];
+            char grade = PawnshopGrades[Math.Clamp(model.Level, 0, 4)];
+            float x = card.x + 30;
+            float width = card.width - 60;
             _nativeView.Text("Pawnshop title", $"新安当 · {grade} 级当铺",
-                new Rect(card.x + 28, card.y + 22, card.width - 56, 36), 24, NativeAccentGold);
+                new Rect(x, card.y + 22, 200, 36), 24, NativeAccentGold);
+            _nativeView.Text("Pawnshop cash", $"持有 {model.Money:N0} 文",
+                new Rect(x + 200, card.y + 24, width - 200, 32), 17, NativeLight)
+                .alignment = TextAlignmentOptions.MidlineRight;
 
-            _nativeView.Text("Pawnshop stats",
-                $"累计投资：{model.Investment:N0} / 500,000 文\n" +
-                $"当前持有：{model.Money:N0} 文\n" +
-                $"经营重点：{model.ModeName}\n" +
-                $"当期：{model.PeriodLabel}   ·   利息：{model.AccrualLabel}   ·   赎当：{model.UnhockLabel}",
-                new Rect(card.x + 28, card.y + 72, card.width - 56, 134), 18, NativeLight);
+            _nativeView.Text("Pawnshop investment", $"累计投资　{model.Investment:N0} / 500,000 文",
+                new Rect(x, card.y + 78, width, 30), 18, NativeLight);
+            float step = (width - 24) / 4;
+            for (int i = 0; i < PawnshopGrades.Length; i++)
+            {
+                float center = x + 12 + i * step;
+                _nativeView.Text("Pawnshop grade", PawnshopGrades[i].ToString(),
+                    new Rect(center - 12, card.y + 130, 24, 26), 16, i <= model.Level ? NativeAccentGold : NativeDisabledLight)
+                    .alignment = TextAlignmentOptions.Center;
+                if (i == 4)
+                    break;
+
+                var track = new Rect(center + 2, card.y + 116, step - 4, 9);
+                DrawNativeSolidBox(_nativeView, "Investment track", track, new Color32(47, 79, 82, 255));
+                float fill = Mathf.Clamp01(model.Investment / 125000f - i);
+                if (fill > 0)
+                {
+                    track.width *= fill;
+                    DrawNativeSolidBox(_nativeView, "Investment progress", track, fill >= 1 ? NativeAccentGold : NativeAccentCyan);
+                }
+            }
 
             string nextHint = model.Level >= 4
-                ? "新安当已达最高 A 级，所有经营权限已全部开放。"
-                : $"距升至 {"EDCBA"[model.Level + 1]} 级还需投资 {((model.Level + 1) * 125000 - model.Investment):N0} 文。";
+                ? "已达最高等级，所有经营权限均已开放。"
+                : $"升至 {PawnshopGrades[model.Level + 1]} 级还需投资 {((model.Level + 1) * 125000 - model.Investment):N0} 文";
             _nativeView.Text("Pawnshop grade hint", nextHint,
-                new Rect(card.x + 28, card.y + 216, card.width - 56, 56), 17, NativeAccentCyan);
+                new Rect(x, card.y + 166, width, 30), 18, NativeAccentCyan);
+            if (!string.IsNullOrEmpty(model.NextServices))
+                _nativeView.Text("Pawnshop unlocks", $"下一级开放：{model.NextServices}",
+                    new Rect(x, card.y + 199, width, 32), 17, NativeLight);
 
-            var unlocked = new List<string>();
-            if (model.Invest != null)
-                unlocked.Add("投资");
-            if (model.SellItems != null)
-                unlocked.Add("出售");
-            if (model.BuyStock != null)
-                unlocked.Add("收购死当物");
-            if (model.Settings != null)
-                unlocked.Add("经营方针");
-            if (model.Rest != null)
-                unlocked.Add("休息");
-            if (model.Exhibit != null)
-                unlocked.Add("古董陈列");
-            _nativeView.Text("Pawnshop unlocked",
-                "当前开放：" + string.Join("、", unlocked),
-                new Rect(card.x + 28, card.y + 284, card.width - 56, 68), 16, NativeLight);
+            DrawNativeSolidBox(_nativeView, "Policy divider", new Rect(x, card.y + 245, width, 1), NativeGoldBorder);
+            _nativeView.Text("Pawnshop stats",
+                $"经营重点：{model.ModeName}\n当期：{model.PeriodLabel}   ·   利息：{model.AccrualLabel}   ·   赎当：{model.UnhockLabel}",
+                new Rect(x, card.y + 265, width, 58), 18, NativeLight);
+            if (model.Rested)
+                _nativeView.Text("Pawnshop rested", "休息完毕，全队精、气、神已恢复。",
+                    new Rect(x, card.y + 334, width, 30), 17, NativeAccentCyan);
 
-            NativeServiceExitButton(model.Leave);
             NativeComplete(preferred);
+        }
+
+        internal void NativeRenderPawnshopUpgrade(int level, int investment, string services, Action back)
+        {
+            string title = $"当铺升至 {PawnshopGrades[level]} 级";
+            NativeBegin(NativeMenuPage.Pawnshop, title, back, navigation: false);
+            NativePanel(new Rect(155, 164, 490, 272));
+            _nativeView.Text("Upgrade title", title, new Rect(180, 198, 440, 36), 25, NativeAccentGold)
+                .alignment = TextAlignmentOptions.Center;
+            _nativeView.Text("Upgrade total", $"累计投资 {investment:N0} 文",
+                new Rect(180, 247, 440, 30), 18, NativeLight).alignment = TextAlignmentOptions.Center;
+            string message = !string.IsNullOrEmpty(services) ? $"新开放：{services}" :
+                level >= 4 ? "所有经营权限均已开放。" : $"距下一级还需投资 {(level + 1) * 125000 - investment:N0} 文。";
+            _nativeView.Text("Upgrade services", message, new Rect(180, 284, 440, 58), 17, NativeAccentCyan)
+                .alignment = TextAlignmentOptions.Center;
+            Button home = NativeArtLabelButton("返回当铺", new Rect(328, 365, 144, 36),
+                NativeClick(back), NativeRawBtnPrefix, NativeInk, 18);
+            NativeComplete(home);
         }
 
         internal void NativeRenderPawnshopInvest(int level, int currentInvestment, int money, int amount, int maximum,
@@ -376,25 +409,29 @@ namespace Pal3.Game.Dev
 
             int selectedAmount = maximum > 0 ? Math.Clamp(amount, 1, maximum) : 0;
 
-            Rect board = new(112, 84, 543, 234);
+            Rect board = new(128, 84, 543, 234);
             bool nativeFrame = _nativeView.Picture(investBg, board) != null;
             if (!nativeFrame)
                 NativePanel(board);
 
             // The native frame already contains the captions; fill its original value slots.
-            char grade = "EDCBA"[Math.Clamp(level, 0, 4)];
+            char grade = PawnshopGrades[Math.Clamp(level, 0, 4)];
             _nativeView.Text("Invest grade", nativeFrame ? grade.ToString() : $"当铺等级：{grade} 级",
-                new Rect(board.x + 288, board.y, 128, 32), 19, NativeAccentGold);
+                new Rect(board.x + 290, board.y + 3, 128, 22), 17, NativeAccentGold);
             _nativeView.Text("Invest cap", nativeFrame ? "500,000" : "上限 500,000 文",
-                new Rect(board.x + 172, board.y + 42, 128, 32), 17, NativeLight);
-            TextMeshProUGUI totalText = _nativeView.Text("Invest existing", string.Empty,
-                new Rect(board.x + 446, board.y + 42, 96, 32), 17, NativeLight);
-            TextMeshProUGUI cashText = _nativeView.Text("Invest cash", string.Empty,
-                new Rect(board.x + 172, board.y + 82, 128, 32), 17, NativeLight);
-            TextMeshProUGUI selectedText = _nativeView.Text("Invest selected", string.Empty,
-                new Rect(board.x + 446, board.y + 82, 96, 32), 18, NativeAccentCyan);
+                new Rect(board.x + 181, board.y + 46, 128, 30), 17, NativeLight);
+            _nativeView.Text("Invest existing", nativeFrame ? $"{currentInvestment:N0}" : $"已投资：{currentInvestment:N0}",
+                new Rect(board.x + 416, board.y + 46, 120, 30), 17, NativeLight);
+            var cash = _nativeView.Text("Invest cash", nativeFrame ? $"{money:N0}" : $"持有：{money:N0}",
+                new Rect(board.x + 181, board.y + 87, 104, 30), 17, NativeLight);
+            ConfigureTradeCellLabel(cash, TextAlignmentOptions.MidlineLeft, 17, 11, TextOverflowModes.Truncate);
+            TextMeshProUGUI selectedText = _nativeView.Text("Invest selected", "0",
+                new Rect(board.x + 416, board.y + 87, 120, 30), 18, NativeAccentCyan);
 
             _nativeView.Picture(dragBg, new Rect(board.x + 70, board.y + 130, 404, 37));
+            TextMeshProUGUI preview = _nativeView.Text("Investment preview", string.Empty,
+                new Rect(board.x + 18, board.y + 169, board.width - 36, 28), 16, NativeAccentCyan);
+            preview.alignment = TextAlignmentOptions.Center;
 
             Slider amountSlider = null;
             Button decButton = null;
@@ -406,9 +443,7 @@ namespace Pal3.Game.Dev
             Button maxButton = null;
             TextMeshProUGUI maxLabel = null;
             Button confirmButton = null;
-            TextMeshProUGUI confirmLabelText = null;
             Button backButton = null;
-            Button exitButton = null;
             int nextGradeTarget = (level + 1) * 125000 - currentInvestment;
 
             void RebuildInvestNavigation()
@@ -477,22 +512,8 @@ namespace Pal3.Game.Dev
                 {
                     mode = Navigation.Mode.Explicit,
                     selectOnLeft = confirmButton,
-                    selectOnRight = exitButton,
                     selectOnUp = stepRow.Count > 0 ? (Selectable)stepRow[^1] : amountSlider,
-                    selectOnDown = exitButton,
                 };
-
-                if (exitButton != null)
-                {
-                    exitButton.navigation = new Navigation
-                    {
-                        mode = Navigation.Mode.Explicit,
-                        selectOnLeft = backButton,
-                        selectOnRight = null,
-                        selectOnUp = backButton,
-                        selectOnDown = null,
-                    };
-                }
             }
 
             static TextMeshProUGUI GetStepLabel(Button button) =>
@@ -521,25 +542,16 @@ namespace Pal3.Game.Dev
 
                 selectedAmount = amount;
                 selectedText.text = nativeFrame ? $"{selectedAmount:N0}" : $"投资：{selectedAmount:N0}";
-                cashText.text = nativeFrame ? $"{money - selectedAmount:N0}" : $"持有：{money - selectedAmount:N0}";
-                totalText.text = nativeFrame ? $"{currentInvestment + selectedAmount:N0}" : $"已投资：{currentInvestment + selectedAmount:N0}";
+                preview.text = $"投资后余钱 {money - selectedAmount:N0} 文　·　累计投资 {currentInvestment + selectedAmount:N0} 文";
 
                 if (syncSlider && amountSlider != null && maximum > 1)
                     amountSlider.SetValueWithoutNotify((selectedAmount - 1f) / (maximum - 1f));
 
-                if (confirmButton != null)
-                {
-                    string confirmText = $"确认投资 {selectedAmount} 文";
-                    confirmButton.gameObject.name = confirmText;
-                    if (confirmButton.TryGetComponent(out NativeMenuControl control))
-                        control.Label = confirmText;
-                    if (confirmLabelText != null)
-                        confirmLabelText.text = confirmText;
-                }
+                UpdateNativeButtonLabel(confirmButton, $"确认投资 {selectedAmount:N0} 文");
 
                 SetStepButtonState(decButton, decLabel, selectedAmount > 1);
                 SetStepButtonState(incButton, incLabel, selectedAmount < maximum);
-                SetStepButtonState(nextGradeButton, nextGradeLabel, selectedAmount != nextGradeTarget);
+                SetStepButtonState(nextGradeButton, nextGradeLabel, nextGradeTarget <= maximum && selectedAmount != nextGradeTarget);
                 SetStepButtonState(maxButton, maxLabel, selectedAmount != maximum);
 
                 _nativeView.RefreshNavigation();
@@ -560,8 +572,10 @@ namespace Pal3.Game.Dev
             Rect controls = new(board.x, 336, board.width, 196);
             NativePanel(controls);
 
-            _nativeView.Text("Invest guide",
-                "总投资达到 125,000 / 250,000 / 375,000 / 500,000 文时，当铺将分别升至 D / C / B / A 级。",
+            string guide = level < 4 && maximum > 0 && maximum < nextGradeTarget
+                ? $"升至 {PawnshopGrades[level + 1]} 级需再投资 {nextGradeTarget:N0} 文，当前还差 {nextGradeTarget - maximum:N0} 文。"
+                : "总投资达到 125,000 / 250,000 / 375,000 / 500,000 文时，当铺将分别升至 D / C / B / A 级。";
+            _nativeView.Text("Invest guide", guide,
                 new Rect(controls.x + 24, controls.y + 16, controls.width - 48, 44), 16, NativeLight);
 
             Button preferred = null;
@@ -579,12 +593,12 @@ namespace Pal3.Game.Dev
                     enabled: selectedAmount < maximum);
                 incLabel = GetStepLabel(incButton);
 
-                if (level < 4 && nextGradeTarget > 0 && nextGradeTarget <= maximum)
+                if (level < 4 && nextGradeTarget > 0)
                 {
-                    nextGradeButton = NativeArtLabelButton($"升至 {"EDCBA"[level + 1]} 级",
+                    nextGradeButton = NativeArtLabelButton($"升至 {PawnshopGrades[level + 1]} 级",
                         new Rect(controls.x + 264, stepY, 122, 32),
                         () => ApplyAmount(nextGradeTarget, syncSlider: true), NativeRawBtnPrefix, NativeInk, 15,
-                        enabled: selectedAmount != nextGradeTarget);
+                        enabled: nextGradeTarget <= maximum && selectedAmount != nextGradeTarget);
                     nextGradeLabel = GetStepLabel(nextGradeButton);
                 }
 
@@ -594,14 +608,13 @@ namespace Pal3.Game.Dev
                     enabled: selectedAmount != maximum);
                 maxLabel = GetStepLabel(maxButton);
 
-                confirmButton = NativeButton($"确认投资 {selectedAmount} 文",
-                    new Rect(controls.x + 146, controls.y + 128, 114, 34),
-                    NativeClick(() => confirmInvest?.Invoke(selectedAmount)), NativeYesBtnPrefix);
-                confirmLabelText = confirmButton.GetComponentInChildren<TextMeshProUGUI>(includeInactive: true);
+                confirmButton = NativeArtLabelButton($"确认投资 {selectedAmount:N0} 文",
+                    new Rect(controls.x + 92, controls.y + 128, 208, 36),
+                    NativeClick(() => confirmInvest?.Invoke(selectedAmount)), NativeRawBtnPrefix, NativeInk, 17);
                 preferred = confirmButton;
 
-                backButton = NativeButton("返回",
-                    new Rect(controls.x + 286, controls.y + 128, 114, 34), NativeClick(back), NativeNoBtnPrefix);
+                backButton = NativeArtLabelButton("返回",
+                    new Rect(controls.x + 332, controls.y + 128, 118, 36), NativeClick(back), NativeRawBtnPrefix, NativeInk, 17);
             }
             else
             {
@@ -613,16 +626,9 @@ namespace Pal3.Game.Dev
                     new Rect(controls.x + 210, controls.y + 128, 124, 34), NativeClick(back), NativeRawBtnPrefix, NativeInk, 17);
             }
 
-            exitButton = NativeServiceExitButton(back);
             NativeComplete(preferred);
             if (maximum > 0)
                 ApplyAmount(selectedAmount, syncSlider: false);
-            else
-            {
-                selectedText.text = "0";
-                cashText.text = money.ToString("N0");
-                totalText.text = currentInvestment.ToString("N0");
-            }
         }
 
         internal void NativeRenderPawnshopSettings(string[] modes, int currentMode,
@@ -642,16 +648,16 @@ namespace Pal3.Game.Dev
                 new Rect(left.x + 22, left.y + 20, left.width - 44, 30), 21, NativeAccentGold);
             _nativeView.Text("Policy mode sub", "影响死当物进货品类比例",
                 new Rect(left.x + 22, left.y + 52, left.width - 44, 24), 15, NativeLight);
+            _nativeView.Text("Policy applied", "★ 当前方针，选择后立即生效",
+                new Rect(left.x + 22, left.y + 374, left.width - 44, 32), 15, NativeAccentGold);
 
             Button preferred = null;
             for (int i = 0; i < modes.Length; i++)
             {
                 int idx = i;
                 bool active = i == currentMode;
-                string prefix = active ? NativeSelRowPath : NativeRawBtnPrefix;
-                Button btn = NativeArtLabelButton(active ? $"★ {modes[i]}" : modes[i],
-                    new Rect(left.x + 24, left.y + 94 + i * 54, left.width - 48, 40),
-                    NativeClick(() => selectMode(idx)), prefix, active ? NativeLight : NativeInk, 18);
+                Button btn = PawnshopPolicyButton(modes[i], active,
+                    new Rect(left.x + 24, left.y + 94 + i * 54, left.width - 48, 40), () => selectMode(idx), 18);
                 if (active)
                     preferred = btn;
             }
@@ -668,8 +674,16 @@ namespace Pal3.Game.Dev
             NativeArtLabelButton("返回当铺", new Rect(right.x + 122, right.yMax - 54, 140, 34),
                 NativeClick(back), NativeRawBtnPrefix, NativeInk, 17);
 
-            NativeServiceExitButton(back);
             NativeComplete(preferred);
+        }
+
+        private Button PawnshopPolicyButton(string label, bool active, Rect bounds, Action select, int fontSize)
+        {
+            Button button = NativeArtLabelButton(active ? $"★ {label}" : label, bounds, NativeClick(select),
+                NativeRawBtnPrefix, NativeInk, fontSize);
+            if (active)
+                button.image.color = new Color32(255, 210, 104, 255);
+            return button;
         }
 
         private void RenderPawnshopPolicyRow(string label, int current, string[] levels,
@@ -682,9 +696,8 @@ namespace Pal3.Game.Dev
             {
                 int val = i;
                 bool active = i == current;
-                NativeArtLabelButton(active ? $"[{levels[i]}]" : levels[i],
-                    new Rect(x + i * (btnW + 10f), y + 28, btnW, 32),
-                    NativeClick(() => select(val)), active ? NativeSelRowPath : NativeRawBtnPrefix, active ? NativeLight : NativeInk, 16);
+                PawnshopPolicyButton(levels[i], active,
+                    new Rect(x + i * (btnW + 10f), y + 28, btnW, 32), () => select(val), 16);
             }
         }
 
@@ -742,7 +755,6 @@ namespace Pal3.Game.Dev
 
             Button backBtn = NativeArtLabelButton("返回当铺", new Rect(332, 520, 136, 34),
                 NativeClick(back), NativeRawBtnPrefix, NativeInk, 17);
-            NativeServiceExitButton(back);
             NativeComplete(preferred ?? backBtn);
         }
 #endif
@@ -803,11 +815,57 @@ namespace Pal3.Game.Dev
                 existing.gameObject.SetActive(false);
         }
 
-        private Button NativeServiceExitButton(Action back)
+        private void NativeServiceExitButton(Action back)
         {
-            if (back == null)
-                return null;
-            return NativeButton("离开", NativeExitBtnRect, NativeClick(back), NativeExitBtnPrefix);
+            NativeButton("离开", NativeExitBtnRect, NativeClick(back), NativeExitBtnPrefix);
+        }
+
+        private static string TradeCategoryArt(GameItemInfo item, bool purchase)
+        {
+            // The sale screen groups all equipment together. Buying shows the individual slot.
+            if (ResolveEquipmentSlot(item.Type) is { } slot)
+            {
+                if (purchase)
+                    return GetNativeEquipWordArt(slot);
+#if PAL3
+                return @"ui\GameMainUI\Communal\Equip_word.tga";
+#elif PAL3A
+                // PAL3A uses the “身体” badge even for weapons on the sale screen.
+                return @"ui\GameMainUI\Communal\wz_st.tga";
+#endif
+            }
+#if PAL3A
+            if (item.Type == ItemType.Plot)
+                return @"ui\GameMainUI\Communal\wz_jq.tga";
+#endif
+            for (int i = 0; i < NativeInventoryTabs.Length; i++)
+            {
+                if (MatchesNativeInventoryCategory(item, i))
+                    return NativeInventoryTabs[i].WordArtPath;
+            }
+            return null;
+        }
+
+        private void DrawTradeItemCategory(Rect frame, GameItemInfo item, bool purchase)
+        {
+            string path = TradeCategoryArt(item, purchase);
+            if (path == null)
+                return;
+
+            // The inset belongs to Info.tga. Scale the native coordinates with the card.
+#if PAL3
+            Rect inset = new(161, 7, 16, 32);
+            Vector2 size = NativeTradeWindowCrop.size;
+#elif PAL3A
+            Rect inset = new(222, 28, 18, 39);
+            Vector2 size = new(248, 418);
+#endif
+            float sx = frame.width / size.x;
+            float sy = frame.height / size.y;
+            var badge = DrawNativePicture(_nativeView, path, new Rect(frame.x + inset.x * sx, frame.y + inset.y * sy,
+                inset.width * sx, inset.height * sy), preserveAspect: true);
+            if (badge != null)
+                badge.name = "Trade category";
         }
 
         private void NativeItemDetailCard(int itemId, Rect frame, string footerNote = null, int? unitPrice = null,
@@ -817,9 +875,18 @@ namespace Pal3.Game.Dev
             if (!hasParchment)
                 NativePanel(frame);
 
+            Rect categoryFrame = frame;
 #if PAL3
             float showcaseTop = frame.y + frame.height * 0.048f;
             float showcaseBottom = frame.y + frame.height * 0.515f;
+            if (purchaseMode.HasValue && hasParchment)
+            {
+                // Enlarge the recessed window and its badge together, leaving the scroll rails and paper intact.
+                categoryFrame = new Rect(frame.x + 16f, frame.y + 5f, frame.width - 32f, 222f);
+                _nativeView.Picture(NativeInfoFramePath, categoryFrame, crop: NativeTradeWindowCrop);
+                showcaseTop = categoryFrame.y + 10f;
+                showcaseBottom = categoryFrame.yMax - 11f;
+            }
             float paperTop = frame.y + frame.height * 0.605f;
             float paperBottom = frame.y + frame.height * 0.865f;
 #elif PAL3A
@@ -851,13 +918,19 @@ namespace Pal3.Game.Dev
             // Fill the dark top showcase with the 3D/2D item preview, keeping title + meta in warm light text below it.
             const float titleHeight = 24f;
             const float metaHeight = 36f;
-            const float showcaseTextReserve = titleHeight + metaHeight + 14f;
-            float previewSize = Mathf.Clamp(Mathf.Min(frame.width - 52f, showcaseHeight - showcaseTextReserve), 96f, 140f);
-            float previewTop = showcaseTop + 4f;
-            Rect previewBox = new(frame.x + (frame.width - previewSize) * 0.5f, previewTop, previewSize, previewSize);
+            float nameY = showcaseBottom - titleHeight - metaHeight - 4f;
+            Rect previewBox = new(frame.x + 28f, showcaseTop, frame.width - 56f, nameY - showcaseTop);
+            if (!purchaseMode.HasValue)
+            {
+                // The antique gallery uses a square preview on a taller scroll.
+                float size = Mathf.Clamp(Mathf.Min(frame.width - 52f, previewBox.height - 10f), 96f, 140f);
+                previewBox = new Rect(frame.center.x - size * 0.5f, showcaseTop + 4f, size, size);
+                nameY = Mathf.Min(previewBox.yMax + 4f, nameY);
+            }
             NativeItemIcon(itemId, previewBox);
+            if (purchaseMode.HasValue && hasParchment)
+                DrawTradeItemCategory(categoryFrame, item, purchaseMode.Value);
 
-            float nameY = Mathf.Min(previewBox.yMax + 4f, showcaseBottom - titleHeight - metaHeight - 4f);
             var nameText = _nativeView.Text("Item name", item.Name,
                 new Rect(frame.x + 22, nameY, frame.width - 44, titleHeight), 18, showcaseTitle);
             nameText.alignment = TextAlignmentOptions.Center;
@@ -904,6 +977,7 @@ namespace Pal3.Game.Dev
             Button focused = null;
 #if PAL3
             ShopEquipmentFitting fitting = model.Fitting;
+            bool showTrial = fitting != null && fitting.Contains(selectedItemId);
 #endif
             bool hasFrame = _nativeView.Picture(@"ui\assistant\Communal\Frame.tga", frame) != null;
             if (!hasFrame)
@@ -919,6 +993,13 @@ namespace Pal3.Game.Dev
             bool hasItem = selectedItemId > 0 && _inventory.TryGetItemInfo(selectedItemId, out item);
             EquipmentSlot? slot = hasItem ? ResolveEquipmentSlot(item.Type) : null;
 
+            // Center the short vitals block beside the portrait. Reserve room for two rows of
+            // equipment changes and, when fitting, the trial buttons at the bottom of the row.
+            float infoTop = slot.HasValue ? 16f : 20f;
+#if PAL3
+            if (showTrial)
+                infoTop = 10f;
+#endif
             const float portraitLeftOffset = 20f;
             const float portraitWidth = 74f;
             const float infoLeftOffset = 100f;
@@ -939,17 +1020,18 @@ namespace Pal3.Game.Dev
                 PlayerActorId actor = team[i];
                 int actorId = (int)actor;
                 float y = frame.y + 14f + i * rowHeight;
+                float infoY = y + infoTop;
 
                 int portrait = NativePortraitIndex(actor);
 #if PAL3
-                string headPath = $@"ui\GameMainUI\Communal\RoleHead{portrait}0.tga";
+                string headPath = $@"ui\GameMainUI\Communal\AttFrameHead{portrait}.tga";
 #elif PAL3A
                 string headPath = $@"ui\assistant\Communal\RoleHead{portrait}.tga";
 #endif
                 _nativeView.Picture(headPath, new Rect(portraitX, y + 2, portraitWidth, Math.Min(96, rowHeight - 6)));
 
                 TextMeshProUGUI nameText = _nativeView.Text("Role name " + i, _progress.GetName(actorId),
-                    new Rect(infoX, y + 6, infoWidth, 22), 16, primaryText);
+                    new Rect(infoX, infoY, infoWidth, 22), 16, primaryText);
                 nameText.textWrappingMode = TextWrappingModes.NoWrap;
                 nameText.overflowMode = TextOverflowModes.Ellipsis;
 
@@ -959,7 +1041,7 @@ namespace Pal3.Game.Dev
                     if (canEquip)
                     {
 #if PAL3
-                        if (fitting != null && fitting.Contains(selectedItemId))
+                        if (showTrial)
                         {
                             EquipmentSlot comparison = slot.Value;
                             if (slot.Value == EquipmentSlot.Accessory1)
@@ -975,7 +1057,7 @@ namespace Pal3.Game.Dev
                             {
                                 TrialButton(slot.Value, "", new Rect(portraitX, y + 78, infoRight - portraitX, 30));
                             }
-                            RenderComparison(comparison, y + 28);
+                            RenderComparison(comparison, infoY + 20);
                             continue;
 
                             void TrialButton(EquipmentSlot target, string suffix, Rect bounds)
@@ -998,12 +1080,12 @@ namespace Pal3.Game.Dev
 #endif
                         string slotIcon = ResolveEquipSlotArt(item.Type);
                         if (!string.IsNullOrEmpty(slotIcon))
-                            _nativeView.Picture(slotIcon, new Rect(infoX, y + 30, equipSlotIconWidth, 22));
+                            _nativeView.Picture(slotIcon, new Rect(infoX, infoY + 22, equipSlotIconWidth, 22));
                         TextMeshProUGUI equipTag = _nativeView.Text("Equip tag " + i, "可装备",
-                            new Rect(equipTagX, y + 32, equipTagWidth, 20), 13, equipableText);
+                            new Rect(equipTagX, infoY + 24, equipTagWidth, 20), 13, equipableText);
                         equipTag.textWrappingMode = TextWrappingModes.NoWrap;
                         equipTag.overflowMode = TextOverflowModes.Ellipsis;
-                        RenderComparison(slot.Value, y + 58);
+                        RenderComparison(slot.Value, infoY + 46);
 
                         void RenderComparison(EquipmentSlot target, float top)
                         {
@@ -1018,7 +1100,7 @@ namespace Pal3.Game.Dev
                     else
                     {
                         TextMeshProUGUI equipNone = _nativeView.Text("Equip none " + i, "不可装备",
-                            new Rect(infoX, y + 34, infoWidth, 20), 13, disabledText);
+                            new Rect(infoX, infoY + 26, infoWidth, 20), 13, disabledText);
                         equipNone.textWrappingMode = TextWrappingModes.NoWrap;
                         equipNone.overflowMode = TextOverflowModes.Ellipsis;
                     }
@@ -1031,7 +1113,7 @@ namespace Pal3.Game.Dev
                     {
                         TextMeshProUGUI vitals = _nativeView.Text("Role vitals " + i,
                             $"精 {current[0]}/{maximum[0]}\n神 {current[2]}/{maximum[2]}",
-                            new Rect(infoX, y + 32, infoWidth, 46), 13, primaryText);
+                            new Rect(infoX, infoY + 26, infoWidth, 46), 13, primaryText);
                         vitals.textWrappingMode = TextWrappingModes.NoWrap;
                         vitals.enableAutoSizing = true;
                         vitals.fontSizeMin = 10f;
@@ -1099,7 +1181,7 @@ namespace Pal3.Game.Dev
             _ => null,
         };
 
-        private static (string Stats, string Description) NativeServiceItemDetails(GameItemInfo item)
+        internal static (string Stats, string Description) NativeServiceItemDetails(GameItemInfo item)
         {
             // Equipment already lists its bonuses in the description. Only the
             // ancient value belongs on a separate line in the shop and forge.
@@ -1114,11 +1196,9 @@ namespace Pal3.Game.Dev
             {
                 void Append(ActorAttributeType attr, string label)
                 {
-                    if (item.AttributeImpacts.TryGetValue(attr, out AttributeImpact impact) && impact.Value != 0)
-                    {
-                        string sign = impact.Value > 0 ? "+" : string.Empty;
-                        parts.Add($"{label}{sign}{impact.Value}");
-                    }
+                    if (item.AttributeImpacts.TryGetValue(attr, out AttributeImpact impact) &&
+                        NativeAttributeImpact(label, impact) is { } effect)
+                        parts.Add(effect);
                 }
 
                 Append(ActorAttributeType.Attack, "武");

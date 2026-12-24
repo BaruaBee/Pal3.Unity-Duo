@@ -380,7 +380,7 @@ namespace Pal3.BattleEditor.Tests
             }
         }
 
-        private static BattleEditorSession Create(bool toon, out string enemy)
+        private static BattleEditorSession Create(bool toon, out string enemy, int? enemyId = null)
         {
             var session = new BattleEditorSession();
             session.Load(Environment.GetEnvironmentVariable(BattleData.Variant + "_TEST_DATA_ROOT"), 936);
@@ -394,7 +394,7 @@ namespace Pal3.BattleEditor.Tests
                 Music = "NONE"
             };
             scenario.Participants.Add(session.Data.CreateTestParticipant(101, BattleSide.Ally, BattleSlot.Water));
-            int id = session.Data.Database.CombatActorInfos.Keys.First(id => BattleAnimationCatalog.IsBasicEnemy(session.Data, id));
+            int id = enemyId ?? session.Data.Database.CombatActorInfos.Keys.First(id => BattleAnimationCatalog.IsBasicEnemy(session.Data, id));
             scenario.Participants.Add(session.Data.CreateParticipant(id, BattleSide.Enemy, BattleSlot.Water));
             enemy = scenario.Participants[1].InstanceId;
             session.StartBattle(scenario);
@@ -504,8 +504,9 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(presenter.Command.AbilityId, Is.EqualTo(row.Definition.Id));
         }
 
-        [Test]
-        public void TouchCanLeaveProtectionWithoutIssuingACommand()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ProtectionOutsideTapDiscardsTheDraftOnlyOnRelease(bool touch)
         {
             using var session = Create(false, out _);
             BattleScenario scenario = session.CapturedScenario;
@@ -514,14 +515,24 @@ namespace Pal3.BattleEditor.Tests
             scenario.Participants.Add(session.Data.CreateParticipant(companionId, BattleSide.Ally, BattleSlot.Fire));
             session.StartBattle(scenario);
             var viewport = new Rect(0, 0, 800, 600);
-            BattleHudView hud = BoundHud(session, true, viewport);
+            BattleHudView hud = BoundHud(session, touch, viewport);
             Assert.That(hud.SendIntent(new BattleHudIntent(BattleHudIntentKind.Confirm, "protection")), Is.True);
+            Assert.That(hud.SendIntent(new BattleHudIntent(BattleHudIntentKind.Confirm)), Is.True);
+            Assert.That(hud.Presenter.ProtectionSelection, Is.EqualTo(scenario.Participants.Last().InstanceId));
             int inputs = session.Battle.RecordedInputCount;
-            Vector2 ground = new(5, 5);
+            // The shorter PAL3A panel leaves this part of the field exposed.
+            Vector2 ground = BattleData.Variant == "PAL3A" ? new Vector2(100, 300) : new Vector2(5, 5);
             Assert.That(session.Preview.PickActor(ground, viewport, session.Battle.Actors.Select(actor => actor.Id)), Is.Null);
+            Vector2 panel = new(150, 400);
+            hud.SendPointer(BattleHudIntentKind.PointerDown, 1, panel);
+            hud.SendPointer(BattleHudIntentKind.PointerUp, 1, panel);
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Protection));
             hud.SendPointer(BattleHudIntentKind.PointerDown, 1, ground);
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Protection));
             hud.SendPointer(BattleHudIntentKind.PointerUp, 1, ground);
             Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+            Assert.That(hud.Presenter.ProtectionSelection, Is.Null);
+            Assert.That(session.Battle.ProtectionTarget, Is.Null);
             Assert.That(session.Battle.RecordedInputCount, Is.EqualTo(inputs));
         }
 
@@ -581,6 +592,66 @@ namespace Pal3.BattleEditor.Tests
             Assert.That(hud.Presenter.SelectTarget(survivor.InstanceId), Is.True);
         }
 
+        [TestCase(null)]
+#if PAL3
+        [TestCase(7305)]
+        [TestCase(7306)]
+#endif
+        public void ActorPickingIncludesRenderedBodyOutsideTheMv3Header(int? enemyId)
+        {
+            using var session = Create(false, out string enemy, enemyId);
+            var preview = session.Preview;
+            var viewport = new Rect(0, 0, 800, 600);
+            preview.View.SetViewportContext(viewport);
+            var actors = (IDictionary)typeof(BattlePreview).GetField("_actors", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(preview);
+            object actor = actors[enemy];
+            var model = actor.GetType().GetField("Model");
+            var body = (GameObject)actor.GetType().GetField("Object").GetValue(actor);
+            var bounds = body.GetComponentInChildren<MeshFilter>().sharedMesh.bounds;
+            Vector3 lowerBody = bounds.center - Vector3.up * (bounds.extents.y * .65f);
+            Assert.That(preview.View.Project(body.transform.TransformPoint(lowerBody), viewport, out Vector2 point), Is.True);
+            Assert.That(preview.PickActor(point, viewport, new[] { enemy }), Is.EqualTo(enemy));
+            Assert.That(preview.TryActorSelectionPoint(enemy, viewport, out var center), Is.True);
+            // Simulate a bad header without changing the shared model cache.
+            model.SetValue(actor, new Mv3File(0, null, null, new[] { new Mv3Mesh() }, null));
+            Assert.That(preview.TryActorSelectionPoint(enemy, viewport, out var after), Is.True);
+            Assert.That(after, Is.EqualTo(center));
+            Assert.That(preview.PickActor(point, viewport, new[] { enemy }), Is.EqualTo(enemy));
+        }
+
+        [Test]
+        public void ActorPickingPrefersNearestBodyOverEmptyAnimationBoundsInEitherOrder()
+        {
+            using var session = Create(false, out string enemy);
+            var preview = session.Preview;
+            var viewport = new Rect(0, 0, 800, 600);
+            preview.View.SetViewportContext(viewport);
+            Assert.That(preview.TryActorSelectionPoint(enemy, viewport, out var point), Is.True);
+            Ray ray = preview.View.ScreenRay(point, viewport);
+            var actors = (IDictionary)typeof(BattlePreview).GetField("_actors", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(preview);
+            string ally = actors.Keys.Cast<string>().Single(id => id != enemy);
+            object front = actors[ally];
+            var body = (GameObject)front.GetType().GetField("Object").GetValue(front);
+            var center = body.GetComponentInChildren<MeshFilter>().sharedMesh.bounds.center;
+            body.transform.position += ray.GetPoint(8) - body.transform.TransformPoint(center);
+            CheckBothOrders(ally);
+
+            // Only the broad animation box stays in front of the enemy.
+            body.transform.position += Vector3.Cross(ray.direction, Vector3.up).normalized * 3;
+            var mesh = new Mv3Mesh { GameBoxBoundsMin = new(-100, -100, -100), GameBoxBoundsMax = new(100, 100, 100) };
+            front.GetType().GetField("Model").SetValue(front, new Mv3File(0, null, null, new[] { mesh }, null));
+            Assert.That(preview.PickActor(point, viewport, new[] { ally }), Is.EqualTo(ally));
+            CheckBothOrders(enemy);
+
+            void CheckBothOrders(string expected)
+            {
+                Assert.That(preview.PickActor(point, viewport, new[] { ally, enemy }), Is.EqualTo(expected));
+                Assert.That(preview.PickActor(point, viewport, new[] { enemy, ally }), Is.EqualTo(expected));
+            }
+        }
+
         [Test]
         public void ObbPickingAndOriginalCvdPointersWorkAcrossAllFourAspectsWithoutAWindow()
         {
@@ -624,6 +695,7 @@ namespace Pal3.BattleEditor.Tests
 
         [TestCase(-1, false)]
         [TestCase(1, false)]
+        [TestCase(2, true)]
         [TestCase(3, true)]
         [TestCase(4, true)]
         public void ProtectionMenuChecksThePresenceOfNativeCompanions(int role, bool alive)
@@ -643,11 +715,66 @@ namespace Pal3.BattleEditor.Tests
             session.StartBattle(scenario);
             var presenter = new BattleHudPresenter();
             presenter.Synchronize(session.Battle);
-            bool offered = role == 1 || role == 3 && !pal3A;
+            bool offered = role is 1 or 2 || role == 3 && !pal3A;
             Assert.That(presenter.FocusItems().Single(control => control.Id == "protection").Enabled, Is.EqualTo(offered));
             Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm, "protection")), Is.EqualTo(offered));
             if (offered)
+            {
                 Assert.That(presenter.FocusItems().Any(control => control.Id.StartsWith("protect:", StringComparison.Ordinal)), Is.EqualTo(alive));
+                Assert.That(presenter.FocusItems().Last().Id, Is.EqualTo("end"));
+                if (!alive)
+                {
+                    Assert.That(presenter.FocusedId, Is.EqualTo("end"));
+                    Assert.That(presenter.Handle(new BattleHudIntent(BattleHudIntentKind.Confirm)), Is.True);
+                    Assert.That(presenter.Page, Is.EqualTo(BattleHudPage.Commands));
+                    Assert.That(session.Battle.Inputs.Any(input => input.Kind == BattleInputKind.SetProtection), Is.False);
+                }
+            }
+        }
+
+        [Test]
+        public void ProtectionKeyboardAndGamepadToggleOneDraftAndOnlyOkSpendsTheTurn()
+        {
+            using var session = Create(false, out _);
+            BattleScenario scenario = session.CapturedScenario;
+            scenario.Participants[0].Slot = BattleSlot.Center;
+            bool pal3A = BattleData.Variant == "PAL3A";
+            BattleParticipant first = session.Data.CreateParticipant(pal3A ? 102 : 104, BattleSide.Ally, BattleSlot.Fire);
+            BattleParticipant second = session.Data.CreateParticipant(pal3A ? 103 : 106, BattleSide.Ally, BattleSlot.Wind);
+            scenario.Participants.Add(second);
+            scenario.Participants.Add(first);
+            session.StartBattle(scenario);
+            BattleHudView hud = BoundHud(session, false, new Rect(0, 0, 800, 600));
+            string controller = hud.Presenter.Controller;
+            int inputs = session.Battle.RecordedInputCount;
+
+            void Key(KeyCode key) => Assert.That(hud.SendIntent(BattleHudView.KeyboardIntent(key).Value), Is.True);
+
+            void Pad(BattleEditorGamepadIntentKind kind) => Assert.That(hud.SendGamepadIntent(new BattleEditorGamepadIntent(kind)), Is.True);
+
+            Key(KeyCode.Keypad9);
+            Key(KeyCode.Return);
+            Assert.That(hud.Presenter.FocusedId, Is.EqualTo("protect:" + first.InstanceId));
+            Key(KeyCode.Space);
+            Assert.That(hud.Presenter.ProtectionSelection, Is.EqualTo(first.InstanceId));
+            Pad(BattleEditorGamepadIntentKind.Navigate);
+            Pad(BattleEditorGamepadIntentKind.Confirm);
+            Assert.That(hud.Presenter.ProtectionSelection, Is.EqualTo(second.InstanceId));
+            Pad(BattleEditorGamepadIntentKind.Primary);
+            Assert.That(hud.Presenter.ProtectionSelection, Is.Null);
+            Assert.That(hud.Presenter.Page, Is.EqualTo(BattleHudPage.Protection));
+            Pad(BattleEditorGamepadIntentKind.Confirm);
+            Key(KeyCode.Return);
+            Assert.That(hud.Presenter.ProtectionSelection, Is.Null);
+            Key(KeyCode.Return);
+            Key(KeyCode.DownArrow);
+            Assert.That(hud.Presenter.FocusedId, Is.EqualTo("end"));
+            Assert.That(session.Battle.RecordedInputCount, Is.EqualTo(inputs));
+            Assert.That(session.Battle.ProtectionTarget, Is.Null);
+            Pad(BattleEditorGamepadIntentKind.Confirm);
+            Assert.That(session.Battle.RecordedInputCount, Is.EqualTo(inputs + 1));
+            Assert.That(session.Battle.ProtectionTarget, Is.EqualTo(second.InstanceId));
+            Assert.That(session.Battle.Actors.Single(actor => actor.Id == controller).Gauge, Is.Zero);
         }
 
 #if PAL3A

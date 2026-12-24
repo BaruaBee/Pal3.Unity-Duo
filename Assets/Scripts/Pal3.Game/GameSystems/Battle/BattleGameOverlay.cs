@@ -24,12 +24,13 @@ namespace Pal3.Game.GameSystems.Battle
         private const int DebugPresentationCanvasSortingOrder = 100;
         private const string GameOverImagePath = "basedata.cpk\\ui\\GameOver\\di.tga";
 
+        // Both games store the lettering in the bottom 600 rows of a padded 256 x 1024 texture.
+        private static readonly Rect GameOverUv = new(0, 0, 1, 600f / 1024);
+
         private readonly BattleHudView _hud = new(simulateTouchWithMouse: false, allowToolAiEditing: false);
         private BattleManager _manager;
         private bool _applicationPaused;
-#if PAL3
         private bool _repeatKeyDown;
-#endif
         private BattleData _data;
         private BattlePreview _view;
         private UnityEngine.Camera _displayCamera;
@@ -183,11 +184,24 @@ namespace Pal3.Game.GameSystems.Battle
             _hud.PointerTookControl += SuspendGamepad;
             _hud.MouseScrolled += OnMouseScrolled;
             _hud.KeyboardTookControl += OnKeyboardControl;
-#if PAL3
             _hud.ManualCommandSelected += manager.CancelQueuedRepeat;
-#endif
             _gamepad = new BattleEditorGamepadInput(() => isActiveAndEnabled && Application.isFocused && CanAcceptBattleInput(), OnGamepad,
                 canSelectSword: _hud.CanSelectSword);
+        }
+
+        private BattleManager.RepeatHandling RouteRepeat()
+        {
+            var page = _hud.Presenter.Page;
+            var handling = _manager.RouteRepeat();
+            // A queued R replaces the current draft, just like an immediate R.
+            // Return to the wheel so a fresh manual choice can still cancel it.
+            if (handling == BattleManager.RepeatHandling.Queued && page != BattleHudPage.Commands)
+            {
+                // Retire the held pointer before Open clears its capture.
+                _hud.CancelInput();
+                _hud.Presenter.Open(BattleHudPage.Commands);
+            }
+            return handling;
         }
 
         private void OnGamepad(BattleEditorGamepadIntent input)
@@ -248,18 +262,28 @@ namespace Pal3.Game.GameSystems.Battle
                 ReleaseAutomaticToggleHotControl();
                 return;
             }
-#if PAL3
-            if (input.Kind == BattleEditorGamepadIntentKind.Repeat && _manager.TryQueueRepeat(_hud.Presenter.Page == BattleHudPage.Commands))
-            {
-                RecordGamepad();
-                _hud.SetInitialGamepad(_gamepad?.DispatchingDevice);
-                _hud.TakeGamepadInput(_manager.Session);
-                return;
-            }
-#endif
             if (input.Kind == BattleEditorGamepadIntentKind.Transport)
                 return;
+            if (input.Kind == BattleEditorGamepadIntentKind.Cancel && _manager.HasQueuedRepeat)
+            {
+                RecordGamepad();
+                _manager.CancelQueuedRepeat();
+                return;
+            }
             _hud.BindBattle(_manager.Session, _data, _view, null, null);
+            if (input.Kind == BattleEditorGamepadIntentKind.Repeat)
+            {
+                var handling = RouteRepeat();
+                if (handling == BattleManager.RepeatHandling.Unavailable)
+                    return;
+                if (handling == BattleManager.RepeatHandling.Queued)
+                {
+                    RecordGamepad();
+                    _hud.SetInitialGamepad(_gamepad?.DispatchingDevice);
+                    _hud.TakeGamepadInput(_manager.Session);
+                    return;
+                }
+            }
             if (_hud.DispatchGamepadNavigation(_manager.Session, input, _gamepad))
                 RecordGamepad();
         }
@@ -282,7 +306,11 @@ namespace Pal3.Game.GameSystems.Battle
 
         private void OnDeviceChange(InputDevice device, InputDeviceChange change)
         {
-            if (device is not Touchscreen || !InputManager.InterruptsPress(change))
+            if (!InputManager.InterruptsPress(change))
+                return;
+            if (device is Keyboard)
+                _repeatKeyDown = false;
+            if (device is not Touchscreen)
                 return;
             foreach (var key in _touchPointers.ForDevice(device.deviceId))
                 CancelTouch(key);
@@ -558,8 +586,7 @@ namespace Pal3.Game.GameSystems.Battle
                 if (_data?.Resources.Find(GameOverImagePath) != null)
                 {
                     texture = _view.View.GetTexture(GameOverImagePath);
-                    float width = viewport.height * 256f / 600f;
-                    targetRect = new Rect(viewport.center.x - width / 2f, viewport.y, width, viewport.height);
+                    targetRect = GameOverRect(viewport);
                 }
                 else
                 {
@@ -580,6 +607,7 @@ namespace Pal3.Game.GameSystems.Battle
             imageRect.offsetMin = Vector2.zero;
             imageRect.offsetMax = Vector2.zero;
 
+            _debugPresentationImage.uvRect = _manager.ShowingGameOver ? GameOverUv : new Rect(0, 0, 1, 1);
             _debugPresentationImage.texture = texture;
             _debugPresentationImage.enabled = texture != null;
             _debugPresentationCanvas.enabled = true;
@@ -637,7 +665,10 @@ namespace Pal3.Game.GameSystems.Battle
         {
             _applicationPaused = paused;
             if (paused)
+            {
+                _repeatKeyDown = false;
                 CancelHudTouches();
+            }
             _hud.SuspendVitalDisplay();
         }
 
@@ -648,9 +679,7 @@ namespace Pal3.Game.GameSystems.Battle
             _hud.SuspendVitalDisplay();
             if (!focused)
             {
-#if PAL3
                 _repeatKeyDown = false;
-#endif
                 CancelHudTouches();
                 ReleaseAutomaticToggleHotControl();
                 SuspendGamepad();
@@ -690,10 +719,8 @@ namespace Pal3.Game.GameSystems.Battle
             _hud.PointerTookControl -= SuspendGamepad;
             _hud.MouseScrolled -= OnMouseScrolled;
             _hud.KeyboardTookControl -= OnKeyboardControl;
-#if PAL3
             if (_manager != null)
                 _hud.ManualCommandSelected -= _manager.CancelQueuedRepeat;
-#endif
             _gamepad?.Dispose();
             _gamepad = null;
             _hud.Release();
@@ -704,19 +731,37 @@ namespace Pal3.Game.GameSystems.Battle
 
         private void OnDisable()
         {
+            _repeatKeyDown = false;
             _hud.SuspendVitalDisplay();
             HideDebugPresentation();
         }
 
         private void OnDestroy() => Release();
 
+        private static Rect GameOverRect(Rect viewport)
+        {
+            Vector2 size = new Vector2(256, 600) * (viewport.height * .8f / 600);
+            return new Rect(viewport.center - size / 2, size);
+        }
+
+        private void DrawGameOverArt(Rect rect, float opacity)
+        {
+            if (Event.current.type != EventType.Repaint)
+                return;
+            BattleGui.Fill(rect, new Color(0, 0, 0, .55f * opacity));
+            if (_data.Resources.Find(GameOverImagePath) == null)
+                return;
+            Texture texture = _view.View.GetTexture(GameOverImagePath);
+            Color previous = GUI.color;
+            GUI.color = previous * new Color(1, 1, 1, opacity);
+            GUI.DrawTextureWithTexCoords(GameOverRect(rect), texture, GameOverUv);
+            GUI.color = previous;
+        }
+
         private void DrawGameOver(Rect rect, Event input, bool confirm)
         {
-            if (_data.Resources.Find(GameOverImagePath) != null)
-            {
-                float width = rect.height * 256 / 600;
-                GUI.DrawTexture(new Rect(rect.center.x - width / 2, rect.y, width, rect.height), _view.View.GetTexture(GameOverImagePath));
-            }
+            _view.View.DrawPrepared(rect);
+            DrawGameOverArt(rect, 1);
             var style = new GUIStyle(BattleGui.Label) { alignment = TextAnchor.MiddleCenter, fontSize = 21 };
             GUI.Label(new Rect(rect.x, rect.yMax - 62, rect.width, 40), "游戏结束   ·   返回标题", style);
             if (confirm)
@@ -746,10 +791,8 @@ namespace Pal3.Game.GameSystems.Battle
         private void OnGUI()
         {
             FlushPendingAutomaticToggleHotControl();
-#if PAL3
             if (Event.current.rawType == EventType.KeyUp && Event.current.keyCode == KeyCode.R)
                 _repeatKeyDown = false;
-#endif
 
             var battle = _manager?.Session;
             if (battle == null || !_manager.CanPresent || _view == null)
@@ -836,7 +879,6 @@ namespace Pal3.Game.GameSystems.Battle
                 {
                     ServiceLocator.GetExisting<InputManager>()?.RecordActiveDevice(advanceKey ? Keyboard.current : Mouse.current);
                 }
-#if PAL3
                 if (key && input.keyCode == KeyCode.R)
                 {
                     // One key edge, even if the first event skips a presentation.
@@ -847,7 +889,6 @@ namespace Pal3.Game.GameSystems.Battle
                     }
                     _repeatKeyDown = true;
                 }
-#endif
                 // Ordinary cancellation belongs to the manual actor in a mixed party.
                 bool cancel = key && input.keyCode == KeyCode.Escape ||
                     guiPointer && input.type == EventType.MouseDown && input.button == 1;
@@ -883,17 +924,25 @@ namespace Pal3.Game.GameSystems.Battle
                     battle.SkipCoAttackPresentation();
                     input.Use();
                 }
-#if PAL3
-                else if (key && input.keyCode == KeyCode.R && _manager.TryQueueRepeat(_hud.Presenter.Page == BattleHudPage.Commands))
+                else if (cancel && !HasForeignGuiHotControl && _manager.HasQueuedRepeat)
                 {
-                    _hud.TakeNavigationInput(battle);
+                    ServiceLocator.GetExisting<InputManager>()?.RecordActiveDevice(key ? Keyboard.current : Mouse.current);
+                    _manager.CancelQueuedRepeat();
                     input.Use();
+                }
+                else if (key && input.keyCode == KeyCode.R)
+                {
+                    _hud.BindBattle(battle, _data, _view, null, null);
+                    var handling = RouteRepeat();
+                    if (handling == BattleManager.RepeatHandling.Queued)
+                        _hud.TakeNavigationInput(battle);
+                    if (handling != BattleManager.RepeatHandling.PassToHud)
+                        input.Use();
                 }
                 else if (key && input.keyCode == KeyCode.F)
                 {
                     _manager.CancelQueuedRepeat();
                 }
-#endif
 
                 void DrawHud()
                 {
@@ -976,7 +1025,9 @@ namespace Pal3.Game.GameSystems.Battle
                     BattleGui.Fill(rect, new Color((color >> 16 & 255) / 255f, (color >> 8 & 255) / 255f,
                         (color & 255) / 255f, battle.CoAttackScreenOpacity));
                 }
-                if (_manager.Results != null)
+                if (_manager.Results is { ScreenOpacity: > 0 } fade && battle.Result.GameOver)
+                    DrawGameOverArt(rect, fade.ScreenOpacity);
+                else if (_manager.Results != null)
                     _view.DrawResultOverlay(_manager.Results, rect, insets);
             }
             finally

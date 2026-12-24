@@ -24,7 +24,6 @@ namespace Pal3.Game.Tests
     using Newtonsoft.Json;
     using NUnit.Framework;
     using Rendering.ScreenEffects;
-    using Settings;
     using State;
     using UnityEngine;
     using UnityEngine.Rendering;
@@ -301,8 +300,6 @@ namespace Pal3.Game.Tests
             AssertMuted();
             GameTimeProvider.Instance.PauseRequested = () => true;
             using var fixture = new SnowFixture();
-            using var settings = new GameSettings(new InMemoryKeyValueStore());
-            settings.BloomEnabled = false;
             var profile = UnityEngine.Object.Instantiate(Resources.Load<VolumeProfile>("PostProcessing/Post-processing Profile"));
             fixture.ReleaseDirectOwner();
             fixture.Owner.Snow = true;
@@ -311,7 +308,7 @@ namespace Pal3.Game.Tests
             PostProcessManager manager = null;
             try
             {
-                manager = new PostProcessManager(profile, fixture.Camera, settings, () => fixture.Resources.Texture("effect\\snow.tga"));
+                manager = new PostProcessManager(profile, fixture.Camera, () => fixture.Resources.Texture("effect\\snow.tga"));
                 SnowRenderer snow = fixture.Owner.ParticleSnow;
                 manager.Execute(new EffectShowSnowCommand(1));
                 yield return TwoFrames();
@@ -345,7 +342,7 @@ namespace Pal3.Game.Tests
                 var updateMode = fixture.Camera.GetVolumeFrameworkUpdateMode();
                 string beforeDuplicate = Snapshot(snow);
                 bool hdr = fixture.Camera.allowHDR, enabled = fixture.Owner.enabled;
-                Assert.Throws<InvalidOperationException>(() => new PostProcessManager(profile, fixture.Camera, settings, () => fixture.Resources.Texture("effect\\snow.tga")));
+                Assert.Throws<InvalidOperationException>(() => new PostProcessManager(profile, fixture.Camera, () => fixture.Resources.Texture("effect\\snow.tga")));
                 Assert.That(fixture.Camera.transform.childCount, Is.EqualTo(childCount));
                 Assert.That(fixture.Owner.ParticleSnow, Is.SameAs(snow));
                 Assert.That(cameraData.volumeStack, Is.SameAs(stack));
@@ -750,32 +747,40 @@ namespace Pal3.Game.Tests
         {
             private readonly SaveManager _saves = Get<SaveManager>();
             private readonly GameSaveSnapshot _before;
-            private readonly Dictionary<string, byte[]> _files;
+            private readonly Dictionary<string, (byte[] Bytes, DateTime ModifiedUtc)> _files;
             private readonly string _directory;
 
             internal WeatherCheckpointIsolation()
             {
                 Assert.That(Application.companyName, Does.StartWith("Pal3 Native Menus QA"));
+                _saves.FlushAutoSave();
                 _before = JsonConvert.DeserializeObject<GameSaveSnapshot>(JsonConvert.SerializeObject(Call(_saves, "CaptureSnapshot")));
                 _directory = Path.GetDirectoryName(((SaveSlotStore)Field(_saves, "_slots")).GetSlotPath(3));
                 Directory.CreateDirectory(_directory);
-                _files = Directory.GetFiles(_directory).Where(path => Path.GetFileName(path).StartsWith("slot_0.save", StringComparison.Ordinal) ||
-                    Path.GetFileName(path).StartsWith("slot_3.save", StringComparison.Ordinal)).ToDictionary(path => path, File.ReadAllBytes);
+                _files = CheckpointFiles().ToDictionary(path => path, path => (File.ReadAllBytes(path), File.GetLastWriteTimeUtc(path)));
             }
+
+            private IEnumerable<string> CheckpointFiles() => Directory.GetFiles(_directory).Where(path =>
+                Path.GetFileName(path).StartsWith("slot_0.save", StringComparison.Ordinal) ||
+                Path.GetFileName(path).StartsWith("auto_", StringComparison.Ordinal) ||
+                Path.GetFileName(path).StartsWith("slot_3.save", StringComparison.Ordinal));
 
             public void Dispose()
             {
                 try
                 {
+                    _saves.FlushAutoSave();
                     Call(_saves, "RestoreProgressState", _before); // cleanup only; never a restore success oracle
                 }
                 finally
                 {
-                    foreach (string file in Directory.GetFiles(_directory).Where(path => Path.GetFileName(path).StartsWith("slot_0.save", StringComparison.Ordinal) ||
-                        Path.GetFileName(path).StartsWith("slot_3.save", StringComparison.Ordinal)))
+                    foreach (string file in CheckpointFiles())
                         File.Delete(file);
                     foreach (var file in _files)
-                        File.WriteAllBytes(file.Key, file.Value);
+                    {
+                        File.WriteAllBytes(file.Key, file.Value.Bytes);
+                        File.SetLastWriteTimeUtc(file.Key, file.Value.ModifiedUtc);
+                    }
                 }
             }
         }

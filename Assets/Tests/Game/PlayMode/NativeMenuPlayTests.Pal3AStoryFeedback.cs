@@ -34,6 +34,130 @@ namespace Pal3.Game.Tests
     public sealed partial class NativeMenuPlayTests
     {
         [UnityTest, Category("LocalGameData")]
+        public IEnumerator ShaoyangTigerReturnsToLoopingIdleBetweenLines()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeWithoutCombatNpcs("m04", "1");
+            Pal3.Instance.Execute(new ActorActivateCommand(46, 1));
+            Pal3.Instance.Execute(new CameraSetTransformCommand(-108.45f, -17.17f, 664, 612.49f, 195.98f, 867.68f));
+            Pal3.Instance.Execute(new CameraFollowPlayerCommand(0));
+            var tiger = scene.GetActorGameEntity(46);
+            var action = tiger.GetComponent<ActorActionController>();
+            Assert.That(action.GetCurrentAction(), Is.EqualTo("z0"));
+
+            // M04/2001 plays z1 twice for the introduction and once per later gesture.
+            foreach (int loops in new[] { 2, 1 })
+            {
+                Pal3.Instance.Execute(new ActorPerformActionCommand(46, "z1", loops));
+                Assert.That(action.GetCurrentAction(), Is.EqualTo("z1"));
+                yield return Wait(() => action.GetCurrentAction() == "z0", "tiger returns to idle");
+                Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+
+                // Unity destroys the previous action's meshes at the end of the frame.
+                yield return null;
+                var body = tiger.GetComponentsInChildren<MeshFilter>()
+                    .OrderByDescending(mesh => mesh.sharedMesh.vertexCount).First();
+                var pose = body.sharedMesh.vertices;
+                yield return Native17WaitForRendered(() => !body.sharedMesh.vertices.SequenceEqual(pose),
+                    "tiger keeps moving between lines");
+            }
+
+            // A finite replay of the idle itself must also resume its infinite loop.
+            var replay = new Script.Waiter.WaitUntilCanceled();
+            action.PerformAction("z0", overwrite: true, loopCount: 1, waiter: replay);
+            yield return Wait(() => !replay.ShouldWait(), "finite idle finishes");
+            Assert.That(action.GetCurrentAction(), Is.EqualTo("z0"));
+            Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+
+            Pal3.Instance.Execute(new ActorAutoStandCommand(46, 0));
+            // Another script can stop a hold before the animation reaches its hold point.
+            var interrupted = new Script.Waiter.WaitUntilCanceled();
+            action.PerformAction("z0", overwrite: true, loopCount: -2, waiter: interrupted);
+            Pal3.Instance.Execute(new ActorStopActionCommand(46));
+            Assert.That(interrupted.ShouldWait(), Is.False);
+            Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1), "Explicit stop returns to looping idle.");
+
+            var finite = new Script.Waiter.WaitUntilCanceled();
+            action.PerformAction("z0", overwrite: true, loopCount: 2, waiter: finite);
+            Pal3.Instance.Execute(new ActorStopActionAndStandCommand(46));
+            Assert.That(finite.ShouldWait(), Is.False, "Stand must finish even a same-name action immediately.");
+            Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+
+            var held = new Script.Waiter.WaitUntilCanceled();
+            action.PerformAction("z1", overwrite: true, loopCount: 1, waiter: held);
+            yield return Wait(() => !held.ShouldWait(), "scripted gesture finishes without auto stand");
+            Assert.That(action.GetCurrentAction(), Is.EqualTo("z1"));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator LishushanLoopingMonsterIdleResumesAfterScriptedGesture()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("q04", "nn03");
+            Pal3.Instance.Execute(new ActorActivateCommand(15, 1));
+            var action = scene.GetActorGameEntity(15).GetComponent<ActorActionController>();
+            Assert.That(action.GetCurrentAction(), Is.EqualTo("z0"));
+            Pal3.Instance.Execute(new ActorPerformActionCommand(15, "z1", 2));
+            Assert.That(action.GetCurrentAction(), Is.EqualTo("z1"));
+            yield return Wait(() => action.GetCurrentAction() == "z0", "looping idle resumes after two gestures");
+            Assert.That(action.CurrentActionLoopCount, Is.EqualTo(-1));
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator SleepingNangongEmojiUsesTheHeadTagAndFacesTheSteepCamera()
+        {
+            yield return BootAndEnter();
+            var scene = ObjectMovementLoad("q04", "wnn09y");
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(0, 29, 13));
+            Pal3.Instance.Execute(new ActorSetFacingDirectionCommand(0, 4));
+            Pal3.Instance.Execute(new ActorActivateCommand(0, 1));
+            Pal3.Instance.Execute(new ActorRotateFacingCommand(0, 327));
+            var player = scene.GetActorGameEntity(0);
+            player.GetComponent<ActorActionController>().PerformAction("j04", overwrite: true);
+            Pal3.Instance.Execute(new CameraSetTransformCommand(15.51f, -59.38f, 688, -118.86f, 587.43f, 198.79f));
+            Pal3.Instance.Execute(new ActorShowEmoji2Command(0, 8));
+            yield return null;
+            yield return null;
+            var overlay = Get<global::Pal3.Game.Camera.CameraManager>().SceneOverlay;
+            var icon = overlay.Find("Emoji_Bother").GetComponent<UnityEngine.UI.Image>();
+            var actor = player.GetComponent<ActorActionController>();
+            AssertHead(new Vector3(0f, 1.5f, -1.502f));
+
+            // Command 173 does not block the next action. Z13 puts the head on the other side.
+            actor.PerformAction("z13", overwrite: true);
+            AssertHead(new Vector3(-.01f, 1.01f, 1.44f));
+
+            void AssertHead(Vector3 localHead)
+            {
+                Canvas.ForceUpdateCanvases();
+                Vector3 head = actor.transform.TransformPoint(localHead) + Vector3.up * .05f;
+                Vector2 expected = UnityEngine.Camera.main.WorldToScreenPoint(head);
+                Assert.That(Vector2.Distance(icon.rectTransform.position, expected), Is.LessThan(1f));
+                Assert.That(icon.rectTransform.pivot, Is.EqualTo(new Vector2(.5f, 0f)));
+            }
+        }
+
+        [UnityTest, Category("LocalGameData")]
+        public IEnumerator ShaoyinShellRevealsWenHuiOnlyWhenTheSnakeDisappears()
+        {
+            yield return BootAndEnter();
+            var scene = LoadMazeMechanismScene("m14", "4");
+            Pal3.Instance.Execute(new ActorActivateCommand(1, 0));
+            Pal3.Instance.Execute(new ActorActivateCommand(15, 1));
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(1, 86, 23));
+            Pal3.Instance.Execute(new ActorSetFacingDirectionCommand(1, 7));
+            Pal3.Instance.Execute(new ActorActivateCommand(1, 1));
+            Assert.That(scene.GetActor(1).IsActive, Is.False);
+            Assert.That(scene.GetActor(15).IsActive, Is.True);
+            Pal3.Instance.Execute(new ActorSetTilePositionCommand(15, 85, 23));
+            Pal3.Instance.Execute(new ActorActivateCommand(15, 0));
+            Assert.That(scene.GetActor(1).IsActive, Is.True);
+            Assert.That(scene.GetActor(15).IsActive, Is.False);
+            Assert.That(scene.GetActorGameEntity(1).GetComponent<ActorMovementController>().GetTilePosition(),
+                Is.EqualTo(new Vector2Int(86, 23)));
+        }
+
+        [UnityTest, Category("LocalGameData")]
         public IEnumerator TangFortYuanJinchunOnlyKeepsHerSeatedPoseUntilRoleEndAction()
         {
             yield return BootAndEnter();

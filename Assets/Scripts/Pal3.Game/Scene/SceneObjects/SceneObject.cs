@@ -193,6 +193,33 @@ namespace Pal3.Game.Scene.SceneObjects
             GraphicsEffectType = GetEffectType(objectInfo);
         }
 
+#if PAL3A
+        private bool IsInnerCityDungeonBridge => _objectInfo.Id == 1 &&
+            _objectInfo.Type == SceneObjectType.General && SceneInfo.Is("m19", "1") &&
+            string.Equals(_objectInfo.Name, "_1.pol", StringComparison.OrdinalIgnoreCase);
+#endif
+
+        // Apply the same bank alignment on first load and on archive replay.
+        // Keep the SCN coordinates and the actual transfer triggers unchanged.
+        private Vector3 AlignBridgeDisplay(Vector3 position)
+        {
+#if PAL3A
+            if (IsInnerCityDungeonBridge)
+                return position + Vector3.up * .09f;
+            // The animated markers run behind the near floating post. Anchor
+            // them on the approach, as on the daytime Q04/n side.
+            if (_objectInfo.Type == SceneObjectType.General &&
+                string.Equals(_objectInfo.Name, "wz06.cvd", StringComparison.OrdinalIgnoreCase))
+            {
+                if (_objectInfo.Id == 68 && SceneInfo.Is("q04", "wn"))
+                    return position + new Vector3(3.8f, 0f, -3.8f);
+                if (_objectInfo.Id == 33 && SceneInfo.Is("m19", "1"))
+                    return position + new Vector3(-2.3f, 0f, 2.6f);
+            }
+#endif
+            return position;
+        }
+
         internal Quaternion ObjectInfoRotation
         {
             get
@@ -201,15 +228,22 @@ namespace Pal3.Game.Scene.SceneObjects
                 const float roll = 0f;
 #elif PAL3A
                 float roll = _objectInfo.GameBoxZRotation;
-                // The two fixed Q04 crossings slope along local X. Reflecting X
-                // reverses the deck roll. The separately scripted floating bridge
-                // in WN shares the mesh but has a different placement and motion.
-                if (roll != 0f && _objectInfo.Type == SceneObjectType.General &&
-                    string.Equals(SceneInfo.CityName, "q04", StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(_objectInfo.Name, "_1.pol", StringComparison.OrdinalIgnoreCase) &&
-                    ((_objectInfo.Id == 7 && string.Equals(SceneInfo.SceneName, "wb", StringComparison.OrdinalIgnoreCase)) ||
-                     (_objectInfo.Id == 25 && string.Equals(SceneInfo.SceneName, "wn", StringComparison.OrdinalIgnoreCase))))
+                // The M10 ramp rises along GameBox X. Its save disc inherits the
+                // object's tilt, which must follow the reflected X axis in Unity.
+                if (_objectInfo.Type == SceneObjectType.SavingPoint && _objectInfo.Id == 38 && SceneInfo.Is("m10", "2"))
                     roll = -roll;
+                // The Q04 bridge decks slope along local X. Reflecting X reverses
+                // their roll, including both ends of the inner city crossing.
+                if (roll != 0f && _objectInfo.Type == SceneObjectType.General &&
+                    string.Equals(_objectInfo.Name, "_1.pol", StringComparison.OrdinalIgnoreCase) &&
+                    ((_objectInfo.Id == 7 && SceneInfo.Is("q04", "wb")) ||
+                     (_objectInfo.Id is 18 or 25 && SceneInfo.Is("q04", "wn")) ||
+                     (_objectInfo.Id == 10 && (SceneInfo.Is("q04", "n") || SceneInfo.Is("q04", "ny")))))
+                    roll = -roll;
+                // The dungeon has a level approach with a slight crossfall.
+                // The SCN's full-degree tilt buries opposite corners of the slab.
+                if (IsInnerCityDungeonBridge)
+                    return new GameBoxVector3(-.5f, _objectInfo.GameBoxYRotation, 0f).ToUnityQuaternion();
 #endif
                 return new GameBoxVector3(_objectInfo.GameBoxXRotation, _objectInfo.GameBoxYRotation, roll).ToUnityQuaternion();
             }
@@ -345,7 +379,7 @@ namespace Pal3.Game.Scene.SceneObjects
                 }
             }
 
-            Vector3 newPosition = ObjectInfo.GameBoxPosition.ToUnityPosition();
+            Vector3 newPosition = AlignBridgeDisplay(ObjectInfo.GameBoxPosition.ToUnityPosition());
             Quaternion newRotation = ObjectInfoRotation;
 
             if (_displayActivationPose is { } retained)

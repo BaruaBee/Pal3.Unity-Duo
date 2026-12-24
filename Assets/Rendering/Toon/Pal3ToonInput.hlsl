@@ -32,6 +32,9 @@ CBUFFER_START(UnityPerMaterial)
     #if defined(PAL3_TOON_WATER)
         float _Alpha;
     #endif
+    #if defined(PAL3_TOON_MATERIAL_FIELDS)
+        PAL3_TOON_MATERIAL_FIELDS
+    #endif
 CBUFFER_END
 
 struct ToonAttributes
@@ -45,8 +48,12 @@ struct ToonAttributes
     UNITY_VERTEX_INPUT_INSTANCE_ID
 };
 
-float4 ToonPaintedVertexColor(float4 vertexColor)
+float4 ToonVertexColor(float4 vertexColor)
 {
+    // Regular materials apply tint once in the fragment after alpha classification.
+    if (_UnlitBackground < 0.5)
+        return _GbVertexColor > 0.5 ? vertexColor : float4(1, 1, 1, 1);
+
     float4 color = _GbVertexColor > 0.5 ? vertexColor : float4(1, 1, 1, _SourceDiffuseAlpha);
     color.a *= _TintColor.a;
     return color;

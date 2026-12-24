@@ -11,6 +11,7 @@ namespace Pal3.Game.GameSystems.Dialogue
     using Command.Extensions;
     using Core.Command.SceCommands;
     using Engine.Extensions;
+    using Engine.Services;
     using Engine.UI;
     using Script;
     using Script.Waiter;
@@ -119,7 +120,7 @@ namespace Pal3.Game.GameSystems.Dialogue
         private void RefreshDialogueText(TextMeshProUGUI label)
         {
             ApplyDialogueText(label,
-                FormatDialogueText(label, _pageText, _pageText.Contains('\n')),
+                FormatDialogueText(_pageText),
                 _visibleCharacterCount);
         }
 
@@ -129,23 +130,19 @@ namespace Pal3.Game.GameSystems.Dialogue
             _visibleDialogueText = fullText;
             if (string.IsNullOrEmpty(label.text) && !string.IsNullOrEmpty(fullText))
             {
-                ApplyDialogueText(label, FormatDialogueText(label, fullText, fullText.Contains('\n')), int.MaxValue);
+                ApplyDialogueText(label, FormatDialogueText(fullText), int.MaxValue);
                 return;
             }
 
             label.maxVisibleCharacters = int.MaxValue;
         }
 
-        private string FormatDialogueText(TextMeshProUGUI _, string text, bool hasSpeakerName)
+        private string FormatDialogueText(string text)
         {
-            if (!hasSpeakerName || text.Length == 0)
+            int end = DialogueTextProcessor.SpeakerEnd(text);
+            if (end < 0)
                 return text;
 
-            // The script's first line is the speaker, repeated on every page.
-            // Keep the same font asset, size, spacing, and shadow as the body while preserving speaker color.
-            int end = text.IndexOf('\n');
-            if (end < 0)
-                end = text.Length;
             string speaker = text[..end];
             string color = ColorUtility.ToHtmlStringRGB(_dialogueSkin.NameColor);
             return $"<color=#{color}>{speaker}</color>" + text[end..];
@@ -261,8 +258,7 @@ namespace Pal3.Game.GameSystems.Dialogue
                 var scroll = root.gameObject.AddComponent<NativeMenuScrollRect>();
                 scroll.Highlights = _dialogueSkin.Choices;
                 root.gameObject.AddComponent<MenuPressMonitor>().Group = scroll.Highlights;
-                scroll.CanAcceptInput = () => _dialogueSelectionButtonsCanvas.enabled &&
-                    !_gameStateManager.IsDebugging && _gameStateManager.GetCurrentState() == GameState.UI;
+                scroll.CanAcceptInput = CanAcceptChoiceInput;
                 _choiceScroll = scroll;
                 _choiceScroll.viewport = viewport;
                 _choiceScroll.content = content;
@@ -434,15 +430,18 @@ namespace Pal3.Game.GameSystems.Dialogue
                 }
 
                 CloseHeadDialogue(command.Slot);
+                ResumeAfterDialogueIfReady();
             });
             UpdateHeadDialogues();
-            Pal3.Instance.Execute(new DialogueRenderingStartedNotification());
+            HoldControlForText(head.Owner);
+            if (_selectionWaiter == null)
+                Pal3.Instance.Execute(new DialogueRenderingStartedNotification());
             Pal3.Instance.Execute(new ScriptRunnerAddWaiterRequest(waiter));
         }
 
         private bool CanCloseHeadDialogueFromUi(int slot, HeadDialogue head, Button button)
         {
-            return !_gameStateManager.IsDebugging &&
+            return !_gameStateManager.IsDebugging && !GameTimeProvider.Instance.IsPaused &&
                 _gameStateManager.GetCurrentState() == GameState.Cutscene &&
                 !_dialogueSelectionButtonsCanvas.enabled &&
                 button != null &&

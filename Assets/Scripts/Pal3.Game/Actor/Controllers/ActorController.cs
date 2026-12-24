@@ -21,9 +21,7 @@ namespace Pal3.Game.Actor.Controllers
     using Input;
     using GamePlay;
     using Script.Waiter;
-#if PAL3
     using State;
-#endif
 
     using Quaternion = UnityEngine.Quaternion;
     using Vector3 = UnityEngine.Vector3;
@@ -107,7 +105,10 @@ namespace Pal3.Game.Actor.Controllers
         {
             // RoleEndAction can release a scene pose before the first activation
             // (Q01/N07A, Yuan Jinchun). There may be no renderer yet.
-            if (_actor.Id == command.ActorId && _currentBehaviour == ActorBehaviourType.Hold)
+            if (_actor.Id != command.ActorId)
+                return;
+            _actionController.ClearPendingPose();
+            if (_currentBehaviour == ActorBehaviourType.Hold)
                 _currentBehaviour = ActorBehaviourType.None;
         }
 
@@ -122,6 +123,18 @@ namespace Pal3.Game.Actor.Controllers
             if (_actor.Id == command.ActorId) _actor.SetNoTurn(command.NoTurn);
         }
         #endif
+
+        internal Vector3 GetInteractionCenter()
+        {
+            Vector3 center = _actionController.GetRendererBounds().center;
+#if PAL3
+            // Q10's spear guard includes the upright spear in his bounds.
+            // The mesh center alone is higher than the entire talk range.
+            if (_actor.Name == "285" && _actor.Info.Type == ActorType.StoryNpc)
+                center.y = Transform.Position.y + 2f;
+#endif
+            return center;
+        }
 
         public bool IsDirectlyInteractable(float distance)
         {
@@ -147,6 +160,7 @@ namespace Pal3.Game.Actor.Controllers
 
             if (_actor.Info.Type == ActorType.MainActor)
             {
+                _actionController.RestorePendingPose();
                 if (string.IsNullOrEmpty(_actionController.GetCurrentAction()))
                 {
                     _actionController.PerformAction(_actor.GetIdleAction());
@@ -222,7 +236,6 @@ namespace Pal3.Game.Actor.Controllers
 
         private void TryStartContactEncounter(ActorController player)
         {
-#if PAL3
             // Script command 204 can restore the player's dynamic body before input
             // resumes. Role::UpdateMonster tests for combat again on the next scene update.
             GameState state = ServiceLocator.Instance.Get<GameStateManager>().GetCurrentState();
@@ -230,6 +243,12 @@ namespace Pal3.Game.Actor.Controllers
             {
                 // Do not queue a second encounter against an active battle.
                 _deferredEncounterPlayer = state == GameState.Combat ? null : player;
+                return;
+            }
+#if PAL3A
+            if (!player._movementController.CanEncounterAt(Transform.Position))
+            {
+                _deferredEncounterPlayer = player;
                 return;
             }
 #endif

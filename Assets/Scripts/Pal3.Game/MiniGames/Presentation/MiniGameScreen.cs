@@ -58,8 +58,16 @@ namespace Pal3.Game.MiniGames
         internal Func<bool> IgnorePointerPress;
         internal int ConsumedInformationPointerFrame = int.MinValue;
 
+        internal TextMeshProUGUI Title => _title;
+
         internal bool IsOpen => !_closed;
         internal bool IsManual => _host.Manual;
+
+        // The independent editor renders to its own 800 x 600 target, even
+        // before the preview camera is attached. Game View may be a different size.
+        internal Vector2Int ViewportPixels => IsManual ? Vector2Int.RoundToInt(Root.sizeDelta) :
+            new Vector2Int(Mathf.Max(1, Screen.width), Mathf.Max(1, Screen.height));
+
         internal bool IsInputBlocked => _host.IsInputBlocked?.Invoke() == true;
 
         internal MiniGameInput SampleDevices() => IsInputBlocked ? default : MiniGameInput.Devices();
