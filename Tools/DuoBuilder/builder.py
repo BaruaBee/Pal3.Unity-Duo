@@ -19,9 +19,9 @@ from resources import FILTERS, identify, CUBE, COMPAT, encode
 
 ROOT = Path(getattr(sys,'_MEIPASS',Path(sys.modules['sealed'].__file__).parent))/'runtime'
 HOME = Path(os.environ.get('LOCALAPPDATA',Path.home()))/'Pal3DuoBuilder'
-VERSIONS = {'PAL3':'15','PAL3A':'11'}
-UPSTREAM = 'https://github.com/0x7c13/Pal3.Unity/releases/download/v0.96/'
-RELEASE = 'https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.96'
+VERSIONS = {'PAL3':'16','PAL3A':'12'}
+UPSTREAM = 'https://github.com/0x7c13/Pal3.Unity/releases/download/v0.97/'
+RELEASE = 'https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.97'
 
 
 class Cancelled(Exception):
@@ -54,7 +54,7 @@ def runtime(edition,check):
     return sys.modules['pack'],sys.modules['events'],sys.modules['choices']
 
 def player_file(edition,manual,expected,work,progress,check):
-    stem=edition+'_v0.96_Android'
+    stem=edition+'_v0.97_Android'
     cache=HOME/'player'/(stem+'.apk')
     if not manual and cache.is_file() and hash_file(cache,check)==expected:
         return cache
@@ -230,7 +230,7 @@ def build(edition,game,output,player,keys,progress,check):
     filename=f'{edition}-Duo-Lite-Plus-v{VERSIONS[edition]}{suffix}-arm64'
     with tempfile.TemporaryDirectory(prefix='.duo-',dir=dest) as temp:
         work=Path(temp)
-        progress(18,'检查播放器','Pal3.Unity  v0.96')
+        progress(18,'检查播放器','Pal3.Unity  v0.97')
         apk=player_file(edition,player,tools.BASE,work,progress,check)
         check()
         progress(29,'生成下屏资源','菜单图块、剧情触发点和好感选项')

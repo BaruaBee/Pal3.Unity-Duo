@@ -11,7 +11,7 @@
 使用独立开发目录以及 Windows Python 3.12 x64（带 Tk），安装本目录 requirements.txt。
 需要 VS 2022 Build Tools 的 Roslyn csc.exe 和 .NET Framework 引用程序集。
 在完整仓库的根目录按 Duo 和 PAL3A 下的说明分别构建，保留两份已验证的构建目录。
-源码包中的 Source 是本版对应的双屏代码和工具代码，可覆盖到 Pal3.Unity v0.96 的相同相对路径。
+源码包中的 Source 是本版对应的双屏代码和工具代码，可覆盖到 Pal3.Unity v0.97 的相同相对路径。
 原版游戏、官方播放器和任何私钥都不应进入版本控制。
 
 以下示例用 PAL3、PAL3A 指向 Steam 目录，CUBE3 指向方块单机版正传，BUILD3、BUILD3A 指向私有构建目录，CSC 指向 Roslyn 编译器。构建目录需保留与 libduo.so 同次生成的 side.inc，以及问情篇的 symbols.inc。工具仅收集其摘要。
@@ -52,4 +52,4 @@ python Duo/verify.py "$apk" "$env:PAL3"
 ~~~
 
 检查错误版本、无效离线包、原版目录内输出、取消、同名目标及签名复用。
-对外仅提供工具 ZIP 和校验值，避免分发测试 APK、私钥、剧情文本与图集。
+工具 ZIP 只发布打包工具、源码、说明和许可。Release 另附两作的 ARM64 数据导入版。发布前分别运行 `python Duo/verify.py "$apk" --no-data` 和 `python PAL3A/verify.py "$apk" --no-data`，核验签名和对齐后生成 SHA-256 清单。不要上传个人整合包、原版游戏目录、存档或私钥。

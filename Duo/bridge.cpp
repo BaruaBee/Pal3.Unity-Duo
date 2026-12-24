@@ -1,4 +1,4 @@
-// Pinned to Pal3.Unity v0.96 Android arm64. Runs only on the UnityMain looper.
+// Pinned to Pal3.Unity v0.97 Android arm64. Runs only on the UnityMain looper.
 // Use exported IL2CPP reflection APIs. No hooks, instruction patches or object addresses.
 #include <jni.h>
 #include <dlfcn.h>
@@ -319,7 +319,7 @@ static void decision(S& out,P game,int request,int index,int expected){
         if(sizeOf(cls(elapsed))!=8)return;
         double seconds=*static_cast<double*>(object_unbox(elapsed));
         if(!(seconds>=0))return;
-        // v0.96 uses a variant-aware deadline, rounded to microseconds:
+        // v0.97 uses a variant-aware deadline, rounded to microseconds:
         // PAL3 accepts the exact 4.0s boundary, PAL3A expires at 4.0s.
         P expired=invoke(cls(dm),nullptr,"ReactionExpired",{&seconds});
         if((expired&&num(expired))||(!expired&&seconds>=4))return;

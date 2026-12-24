@@ -140,7 +140,7 @@ class Window:
                         darkcolor=JADE,borderwidth=0,thickness=7)
         self.bar=ttk.Progressbar(self.status,style='J.Horizontal.TProgressbar',maximum=100)
         self.bar.pack(fill='x',padx=16)
-        self.detail=self.label(self.status,'首次使用会从 GitHub 下载约 125 MB 的播放器，也可选择离线 ZIP。',9,MUTED)
+        self.detail=self.label(self.status,'首次使用会从 GitHub 下载约 130 MB 的播放器，也可选择离线 ZIP。',9,MUTED)
         self.detail.pack(anchor='w',padx=16,pady=(8,13))
         bottom=tk.Frame(panel,bg=PAPER)
         bottom.pack(fill='x')
@@ -168,7 +168,7 @@ class Window:
         self.label(row,title,10,INK,True).pack(side='left')
         def choose():
             if file:
-                path=filedialog.askopenfilename(title='选择 Pal3.Unity v0.96 播放器',filetypes=[('播放器','*.zip *.apk')])
+                path=filedialog.askopenfilename(title='选择 Pal3.Unity v0.97 播放器',filetypes=[('播放器','*.zip *.apk')])
             else:
                 path=filedialog.askdirectory(title=title,initialdir=var.get() or str(Path.home()),mustexist=var is not self.output)
             if path:

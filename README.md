@@ -2,20 +2,27 @@
 
 上屏用手柄探索和战斗，下屏查看地图、整理行囊。遇到剧情选择时，轻触下屏就能作答。《问情篇》还支持表情回应和好感预览。
 
-**Windows 双屏打包工具 v1.6 Beta · 本地测试版** · [使用说明](Tools/DuoBuilder/使用说明.txt) · [已发布版本](https://github.com/BaruaBee/Pal3.Unity-Duo/releases)
+**[双屏版 v1.6 Beta](https://github.com/BaruaBee/Pal3.Unity-Duo/releases/tag/duo-builder-v1.6-beta)** · [SHA-256 校验清单](https://github.com/BaruaBee/Pal3.Unity-Duo/releases/download/duo-builder-v1.6-beta/SHA256SUMS.txt) · [使用说明](Tools/DuoBuilder/使用说明.txt)
+
+两种安装方式任选其一，均需自备正版游戏资源。
+
+- **掌机直接安装**　下载 [正传 v16](https://github.com/BaruaBee/Pal3.Unity-Duo/releases/download/duo-builder-v1.6-beta/PAL3-Duo-Lite-Plus-v16-Import-arm64.apk) 或 [问情篇 v12](https://github.com/BaruaBee/Pal3.Unity-Duo/releases/download/duo-builder-v1.6-beta/PAL3A-Duo-Lite-Plus-v12-Import-arm64.apk) 的 ARM64 数据导入版，把原版目录复制到掌机后在游戏内选择。APK 含双屏界面图块和选项索引，不含原版 CPK 数据包。
+- **电脑打包**　下载 [Windows x64 便携工具](https://github.com/BaruaBee/Pal3.Unity-Duo/releases/download/duo-builder-v1.6-beta/Pal3DuoBuilder-v1.6-beta-win64.zip)，用自己的原版目录生成个人安装包。
+
+从自行打包的版本切换到公开 APK 时，签名可能不同。请先导出存档。若要覆盖安装，请沿用原签名自行打包。
 
 **方块版《问情篇》尚未实测。** 工具保留兼容模式，仍需用方块版原始安装目录验证。Steam 两作和方块版正传已用原版文件建立校验清单。
 
-两作已同步 [Pal3.Unity v0.96](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.96)。打包工具首次使用时会自动下载对应作品的 v0.96 播放器。离线打包也请选择同一版本。
+两作已同步 [Pal3.Unity v0.97](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.97)。本次同步包含新版战斗和剧情特效、雪地足迹、可选景深，以及剧情和机关修复。打包工具首次使用时会自动下载对应作品的 v0.97 播放器。离线打包也请选择同一版本。
 
-**升级前请备份存档和签名。** v0.96 两作可读取 v2、v3 存档。记录怪物返程状态时可能写出 v4，v0.90 无法读取这类存档。回退时请使用升级前保留的副本。[上游存档说明](https://github.com/0x7c13/Pal3.Unity/pull/170)
+**升级前请备份存档和签名。** v0.97 两作可读取 v2、v3 存档。记录怪物返程状态时可能写出 v4，v0.90 无法读取这类存档。回退时请使用升级前保留的副本。[上游存档说明](https://github.com/0x7c13/Pal3.Unity/pull/170)
 
 下屏「更多 → 逆天改命 → 倍率设置」的战斗速度默认跟随上游全局速度。选择 2× 或 3× 时，战斗使用指定速度，不与全局速度相乘。退出战斗后恢复全局设置。
 
 | 作品 | Steam 版 | 方块单机版 |
 | --- | --- | --- |
-| 仙剑三正传 v15 | 资源副本打包通过 | 资源副本打包通过 |
-| 问情篇 v11 | 资源副本打包通过 | 兼容模式，待实测 |
+| 仙剑三正传 v16 | 资源副本打包通过 | 资源副本打包通过 |
+| 问情篇 v12 | 资源副本打包通过 | 兼容模式，待实测 |
 
 本版使用已校验的本地游戏资源副本，覆盖 Steam 两作和方块正传。RP Duo Lite Plus 真机、实体手柄、全部小游戏与全流程通关尚未完成本版回归。
 
@@ -27,11 +34,11 @@
 
 ## 用自己的 Steam 版或方块单机版生成安装包
 
-正传和《问情篇》共用一个 Windows 工具。**仓库和发布包均不含游戏本体、原版数据包或 APK。** 请自备正版游戏资源。工具只读原版目录，不上传游戏文件。
+正传和《问情篇》共用一个 Windows 工具。**源码仓库和 Windows 工具 ZIP 均不含游戏本体、原版数据包或 APK。** 请自备正版游戏资源。工具只读原版目录，不上传游戏文件。
 
 1. 在 Windows 10 / 11 x64 上完整解压 `Pal3DuoBuilder-v1.6-beta-win64.zip`，保留 `_internal` 文件夹，双击 `Pal3DuoBuilder.exe`。工具使用 .NET Framework 4.8，无需另装 Unity、Python、JDK 或 Android SDK。
 2. 选择作品，确认自动识别的目录。Steam 与方块同时安装时，可在下拉框切换。自定义路径请浏览到包含 basedata、scene、movie、music、snd 的游戏根目录。方块默认位置为 CubeLibrary/apps 下对应的数字目录。
-3. 选择游戏目录之外的输出位置，预留至少 3 GB，点击「开始打包」。每作首次使用会从 [Pal3.Unity v0.96](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.96) 下载约 125 MB 的播放器并核对 SHA-256。离线时可在「离线播放器与签名设置」中选择上游对应作品的原始 ZIP。
+3. 选择游戏目录之外的输出位置，预留至少 3 GB，点击「开始打包」。每作首次使用会从 [Pal3.Unity v0.97](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.97) 下载约 130 MB 的播放器并核对 SHA-256。离线时可在「离线播放器与签名设置」中选择上游对应作品的原始 ZIP。
 4. 打包完成后点击「打开输出目录」，将本机生成的 APK 复制到掌机安装。掌机建议预留 7 GB。两作可同时安装，存档独立。**生成的 APK 含游戏资源，仅供个人使用，请勿上传。**
 
 **升级前先备份存档和签名。** 用过旧构建脚本的玩家，请在「旧签名目录」选择原来同时含有 `local.p12` 和 `key.pass` 的文件夹。默认新签名不能覆盖旧签名。首次使用工具生成的签名保存在 `%LOCALAPPDATA%\Pal3DuoBuilder\keys`，请私下备份。
@@ -44,10 +51,10 @@
 
 | 游戏 | Android ARM64 | 源码 | 本地构建 |
 | --- | --- | --- | --- |
-| 仙剑奇侠传三 | 测试版 15 | [Duo/](Duo/) | [正传构建与安装](Duo/README.md) |
-| 仙剑奇侠传三外传 · 问情篇 | 测试版 11 | [PAL3A/](PAL3A/) | [问情篇构建与安装](PAL3A/README.md#本地构建) |
+| 仙剑奇侠传三 | 测试版 16 | [Duo/](Duo/) | [正传构建与安装](Duo/README.md) |
+| 仙剑奇侠传三外传 · 问情篇 | 测试版 12 | [PAL3A/](PAL3A/) | [问情篇构建与安装](PAL3A/README.md#本地构建) |
 
-开发者可跟踪默认分支 `rp-duo`。两作共用 [Pal3.Unity v0.96](https://github.com/0x7c13/Pal3.Unity/tree/v0.96) 工程和 [DuoShared](DuoShared/) 双屏模块。手动构建时请分开存放两作的播放器、游戏数据和构建目录。
+开发者可跟踪默认分支 `rp-duo`。两作共用 [Pal3.Unity v0.97](https://github.com/0x7c13/Pal3.Unity/tree/v0.97) 工程和 [DuoShared](DuoShared/) 双屏模块。手动构建时请分开存放两作的播放器、游戏数据和构建目录。
 
 Windows 工具的源码与重建步骤见 [Tools/DuoBuilder](Tools/DuoBuilder/README.md)。便携包使用预编译的双屏模块，打包时从本地资源生成界面图块和剧情索引，完成组装、对齐、签名和资源校验。
 
@@ -82,7 +89,7 @@ Windows 工具的源码与重建步骤见 [Tools/DuoBuilder](Tools/DuoBuilder/RE
 
 ## 自定义过场视频
 
-v0.96 的剧情和动画鉴赏优先播放原版 BIK（包括 `movie.cpk` 和 `movie_end.cpk` 内的影片）。缺少对应 BIK 时，将同名视频放进游戏数据的 `movie/` 目录或其子目录即可：例如缺少 `Pal3op.bik` 时，游戏先尝试 `Pal3op.webm`，再尝试 `Pal3op.mp4`。文件名匹配忽略大小写。建议使用 WebM（VP8）或 MP4（H.264），播放能力取决于设备和解码器。战斗影片仍使用 BIK。
+v0.97 的剧情和动画鉴赏优先播放原版 BIK（包括 `movie.cpk` 和 `movie_end.cpk` 内的影片）。缺少对应 BIK 时，将同名视频放进游戏数据的 `movie/` 目录或其子目录即可：例如缺少 `Pal3op.bik` 时，游戏先尝试 `Pal3op.webm`，再尝试 `Pal3op.mp4`。文件名匹配忽略大小写。建议使用 WebM（VP8）或 MP4（H.264），播放能力取决于设备和解码器。战斗影片仍使用 BIK。
 
 ## 小游戏下屏操作
 
@@ -146,6 +153,10 @@ v0.96 的剧情和动画鉴赏优先播放原版 BIK（包括 `movie.cpk` 和 `m
 
 已在 MuMu Android 15 的 960 × 720 虚拟副屏验证部分场景、触控作答及限时回应。尚未在 RP Duo Lite Plus 真机验证手柄焦点、合盖唤醒与长时间运行。自动过场和复杂支线可能缺少标记，地图没有标记不代表剧情已完成。
 
-## 致谢与许可
+## 贡献者与许可
 
-感谢 [Pal3.Unity](https://github.com/0x7c13/Pal3.Unity) 的作者和贡献者，以及 [RP Duo 开发笔记](https://github.com/zjz1012/rp-duo-dev-notes) 的经验分享。代码沿用上游 [GPL-3.0](LICENSE)。游戏名称、美术、音视频、剧情等内容归各自权利人所有。截图仅展示功能，游戏素材不随代码许可授权。请勿上传个人整合包、游戏文件、存档或签名密钥。
+- [BaruaBee](https://github.com/BaruaBee) 维护 RP Duo 双屏适配及 Windows 打包工具。[双屏项目贡献记录](https://github.com/BaruaBee/Pal3.Unity-Duo/graphs/contributors)
+- [柒才 · Jiaqi Liu](https://github.com/0x7c13) 创建并维护 [Pal3.Unity](https://github.com/0x7c13/Pal3.Unity)。感谢上游贡献者 [yunyou730](https://github.com/yunyou730)、[ColdusT](https://github.com/ColdusT)、[Nayus](https://github.com/Nayus) 和 [clashcatcat](https://github.com/clashcatcat)。[上游贡献记录](https://github.com/0x7c13/Pal3.Unity/graphs/contributors)
+- 感谢 [zjz1012 的 RP Duo 开发笔记](https://github.com/zjz1012/rp-duo-dev-notes) 分享双屏开发经验。
+
+代码沿用上游 [GPL-3.0](LICENSE)。游戏名称、美术、音视频、剧情等内容归各自权利人所有。截图仅展示功能，游戏素材不随代码许可授权。请勿上传个人整合包、游戏文件、存档或签名密钥。

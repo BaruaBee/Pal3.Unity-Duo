@@ -18,7 +18,7 @@ with zipfile.ZipFile(apk) as z:
     for name in classes:assert ('Lduo/'+name+';').encode() in dex
     assert '双屏项目免费开源，请勿付费购买'.encode() in dex
     assert b'github.com/BaruaBee/Pal3.Unity-Duo' in dex and b'BaruaBee' in dex
-    assert '0.96.15'.encode('utf-16le') in z.read('AndroidManifest.xml')
+    assert '0.97.16'.encode('utf-16le') in z.read('AndroidManifest.xml')
     panel=Path(__file__).with_name('Panel.java').read_text(encoding='utf8')
     skin=re.search(r'EXPLORATION_SKIN=(\d+)',panel)[1]
     assert f'assets/duoskin/{skin}.png' in z.namelist()

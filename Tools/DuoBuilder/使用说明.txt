@@ -1,10 +1,10 @@
 仙剑三 · 双屏打包工具   1.6 Beta
-Windows 10 / 11 x64    |    RP Duo Lite Plus    |    正传 v15 · 问情篇 v11
+Windows 10 / 11 x64    |    RP Duo Lite Plus    |    正传 v16 · 问情篇 v12
 
 双屏项目免费开源，请勿付费购买
 https://github.com/BaruaBee/Pal3.Unity-Duo
-升级前请备份两作存档和签名。v0.96 可读旧档。记录怪物返程状态时可能写出 v4，v0.90 无法读取。
-本版固定使用上游 v0.96。下屏战斗速度默认跟随全局，指定 2× 或 3× 时不叠加，战斗后恢复全局速度。
+升级前请备份两作存档和签名。v0.97 可读旧档。记录怪物返程状态时可能写出 v4，v0.90 无法读取。
+本版固定使用上游 v0.97。下屏战斗速度默认跟随全局，指定 2× 或 3× 时不叠加，战斗后恢复全局速度。
 下屏「更多 → 探索辅助」提供游戏自身的「迷宫随时存档」开关与「检查并脱困」按钮。
 
 请自备正版游戏资源。可在下屏的「更多 → 操作说明」核对双屏版本和项目地址。
@@ -28,13 +28,13 @@ https://github.com/BaruaBee/Pal3.Unity-Duo
 
 首次下载与离线使用
 
-每部作品首次使用时从 Pal3.Unity 上游下载约 125 MB 的 v0.96 播放器。程序校验 SHA-256 后缓存，
+每部作品首次使用时从 Pal3.Unity 上游下载约 130 MB 的 v0.97 播放器。程序校验 SHA-256 后缓存，
 后续可离线使用。工具只从本地读取你的原版游戏文件，不会上传游戏、存档或签名。
 
 如果无法连接 GitHub，可事先从下方页面下载对应的原始 ZIP。
-https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.96
-正传     PAL3_v0.96_Android.zip
-问情篇   PAL3A_v0.96_Android.zip
+https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.97
+正传     PAL3_v0.97_Android.zip
+问情篇   PAL3A_v0.97_Android.zip
 展开「离线播放器与签名设置」，在「离线播放器」选择上述 ZIP 或其解压出的原始播放器 APK。
 也可以选择另一台电脑上已校验的上游播放器。不要选带双屏功能的个人整合包。
 
@@ -60,5 +60,5 @@ PAL3 对应正传，PAL3A 对应问情篇。每个签名目录需同时保留 lo
   双屏 Java 与原生模块已经预编译。便携工具负责生成资源、打包、对齐、签名和校验。
 • 公开工具包不附带原版游戏资源、上游播放器、成品 APK 或个人签名。
   由你生成的 APK 含原版游戏资源，仅供自己使用，请勿公开分享。
-• 源码和许可在 Source 与 Notices 文件夹中。项目基于 0x7c13 的 Pal3.Unity v0.96。
+• 源码和许可在 Source 与 Notices 文件夹中。项目基于 0x7c13 的 Pal3.Unity v0.97。
   https://github.com/BaruaBee/Pal3.Unity-Duo
