@@ -1,4 +1,4 @@
-// Pinned to Pal3.Unity v0.97 Android arm64. Runs only on the UnityMain looper.
+// Pinned to Pal3.Unity v0.99 Android arm64. Runs only on the UnityMain looper.
 // Use exported IL2CPP reflection APIs. No hooks, instruction patches or object addresses.
 #include <jni.h>
 #include <dlfcn.h>
@@ -27,7 +27,7 @@ using S=std::string;
  X(P,class_get_type,(P)) X(P,type_get_object,(P)) X(P,get_corlib,()) X(void,field_set_value_object,(P,P,P))
 #define DECL(R,N,A) static R (*N)A;
 API(DECL)
-static P mainClass,roleType,clockClass,buttonClass;
+static P mainClass,roleType,clockClass,sceneNameClass;
 static bool init(){
     static P lib=nullptr;static bool ready=false;
     if(!ready){
@@ -44,7 +44,7 @@ static bool init(){
         P img=assembly_get_image(aa[i]);
         if(!mainClass)mainClass=class_from_name(img,"Pal3.Game","Pal3");
         if(!roleType)roleType=class_from_name(img,"Pal3.Core.Contract.Enums","PlayerActorId");
-        if(!buttonClass)buttonClass=class_from_name(img,"UnityEngine.UI","Button");
+        if(!sceneNameClass)sceneNameClass=class_from_name(img,"Pal3.Game.UI","SceneDisplayName");
         if(!clockClass)clockClass=class_from_name(img,"UnityEngine","Time");
     }
     return mainClass!=nullptr;
@@ -151,7 +151,7 @@ static int settingBool(P settings,const char* getter){
 }
 static bool setMazeSaving(P settings,int wanted){
     if(!settings)return false;
-    P method=class_get_method_from_name(cls(settings),"TrySaveGlobalSettings",4);
+    P method=class_get_method_from_name(cls(settings),"TrySaveGlobalSettings",5);
     if(!method)return false;
     bool combat=settingBool(settings,"get_IsTurnBasedCombatEnabled")!=0;
     P sv=call(settings,"get_GameSpeed");
@@ -159,7 +159,11 @@ static bool setMazeSaving(P settings,int wanted){
     float speed=*static_cast<float*>(object_unbox(sv));
     bool allow=wanted!=0;
     P error=nullptr,invokeError=nullptr;
-    P args[4]={&combat,&speed,&allow,&error};
+    // v0.99 saves the Justice Book preference alongside the maze toggle.
+    P currentBook=call(settings,"get_AlwaysEnableJusticeBook");
+    if(!currentBook)return false;
+    bool book=num(currentBook)!=0;
+    P args[5]={&combat,&speed,&allow,&book,&error};
     P result=runtime_invoke(method,settings,args,&invokeError);
     if(invokeError||error||!result||!num(result))return false;
     return settingBool(settings,"get_AllowMazeSaving")==(wanted?1:0);
@@ -256,34 +260,11 @@ static void battle(S& out,P bm,P session,int flags){
     }
     row(out,"A",num(call(bm,"get_AutomaticBattleEnabled")));
 }
-// Use the original Button listener. It checks CanCommitSelection, cancels
-// the script waiter and restores the state that owned this dialogue.
-static P choiceButton(P item){
-    if(!item||!buttonClass)return nullptr;
-    bool inactive=false;
-    if(P btn=call(item,"GetComponentInChildren",{type_get_object(class_get_type(buttonClass)),&inactive}))
-        if(cls(btn)==buttonClass)return btn;
-    // Some Unity player builds strip the non-generic lookup. Search active
-    // Selectables, accepting only a Button inside this exact choice object.
-    P f=findField(buttonClass,"s_Selectables"),all=nullptr;
-    if(!f)return nullptr;
-    field_static_get_value(f,&all);
-    Array buttons(all);
-    P root=call(item,"get_transform");
-    for(int j=0;root&&j<buttons.n;j++){
-        P btn=buttons.at(j);
-        if(cls(btn)!=buttonClass)continue;
-        P tr=call(btn,"get_transform");
-        for(int d=0;tr&&d<6;d++,tr=call(tr,"get_parent"))
-            if(tr==root)return btn;
-    }
-    return nullptr;
-}
-static bool choose(P dm,P item){
-    P button=choiceButton(item);
-    if(!button||!num(call(dm,"CanCommitSelection",{item,button})))return false;
-    if(class_get_method_from_name(cls(button),"Press",0))call(button,"Press");
-    else call(call(button,"get_onClick"),"Invoke");
+// UI Toolkit uses a waiter for each question. Commit through the same
+// input checks and state transition as the native choice callback.
+static bool choose(P dm,int index){
+    if(!num(call(dm,"CanAcceptChoiceInput")))return false;
+    one(dm,"CommitChoice",index);
     return !field(dm,"_selectionOwner");
 }
 // Only integers/keys survive between ticks. Each presentation of a question
@@ -307,31 +288,13 @@ static bool location(P owner,S& area,int& sid,int& pc){
 }
 // Only respond to the current screen's two native buttons, with a unique
 // matching PAL3A command 185 still waiting in the script manager.
-static bool symbols(P game,P screen,P* pair,S& area,int& sid,int& pc){
-    if(!buttonClass||!num(call(screen,"get_CanAcceptInput")))return false;
-    P root=field(screen,"Root");
-    if(!root)return false;
-    // FortuneTellingMiniGame captures both buttons for its native highlight action.
-    P target=field(field(screen,"Primary"),"m_target");
-    pair[0]=field(target,"first");pair[1]=field(target,"second");
-    if(!pair[0]||!pair[1]){
-        int count=num(call(root,"get_childCount"));
-        P type=type_get_object(class_get_type(buttonClass));
-        for(int j=0;j<min(count,64);j++){
-            P child=one(root,"GetChild",j);
-            S name=str(call(child,"get_name"));
-            if(name!="Choice1"&&name!="Choice2")continue;
-            bool inactive=false;
-            P btn=call(call(child,"get_gameObject"),"GetComponentInChildren",{type,&inactive});
-            if(btn)pair[name=="Choice1"?0:1]=btn;
-        }
-    }
-    for(int i=0;i<2;i++){
-        P btn=pair[i];
-        if(!btn||strcmp(class_get_name(cls(btn)),"MiniGameButton")||
-           call(call(btn,"get_transform"),"get_parent")!=root||
-           str(call(btn,"get_name"))!=(i==0?"Choice1":"Choice2"))return false;
-    }
+static bool symbols(P game,P screen,P& target,S& area,int& sid,int& pc){
+    if(!num(call(screen,"get_CanAcceptInput"))||
+       str(call(field(screen,"_owner"),"get_name"))!="请选择你的回应")return false;
+    // Both cards share the same ShowChoices closure as the primary action.
+    target=field(field(screen,"Primary"),"m_target");
+    if(!target||field(target,"screen")!=screen||
+       !class_get_method_from_name(cls(target),"<ShowChoices>g__Choose|0",1))return false;
     P list=field(field(game,"_scriptManager"),"_runningScripts");
     Array runners(field(list,"_items"));int found=0;
     for(int i=0;i<min(runners.n,val(list,"_size"));i++){
@@ -344,27 +307,26 @@ static bool symbols(P game,P screen,P* pair,S& area,int& sid,int& pc){
 }
 static void decision(S& out,P game,int request,int index,int expected){
     P dm=field(game,"_dialogueManager"),owner=field(dm,"_selectionOwner");
-    P list=field(dm,"_selectionButtons");
-    int count=val(list,"_size"),sid=0,pc=0;S area;
-    P pair[2]={},host=field(game,"_miniGameHost");
+    P view=field(dm,"_view"),waiter=field(dm,"_selectionWaiter");
+    int count=num(call(view,"get_ChoiceCount")),sid=0,pc=0;S area;
+    P target=nullptr,host=field(game,"_miniGameHost");
     P screen=owner?nullptr:call(host,"get_Current");
-    Array buttons(field(list,"_items"));
     if(owner){
-        if(count<2||count>10||!location(owner,area,sid,pc)||!buttons.at(0)){questionKey.clear();return;}
+        if(count<2||count>10||!location(owner,area,sid,pc)||!waiter){questionKey.clear();return;}
     }else{
-        if(!screen||!symbols(game,screen,pair,area,sid,pc)){questionKey.clear();return;}
+        if(!screen||!symbols(game,screen,target,area,sid,pc)){questionKey.clear();return;}
         count=2;
     }
-    int hash=num(call(screen?pair[0]:buttons.at(0),"GetHashCode"));
+    int hash=num(call(screen?screen:waiter,"GetHashCode"));
     S key=area+"."+as(sid)+"."+as(pc)+"."+as(count)+"."+as(hash);
     if(key!=questionKey){
         questionKey=key;ticket=ticket>=2000000000?1:ticket+1;
     }
     if(request==ticket&&expected==count&&index>=0&&index<count){
         if(screen){
-            call(call(pair[index],"get_onClick"),"Invoke");
+            one(target,"<ShowChoices>g__Choose|0",index+1);
             if(call(host,"get_Current")!=screen){questionKey.clear();return;}
-        }else if(choose(dm,buttons.at(index))){questionKey.clear();return;}
+        }else if(choose(dm,index)){questionKey.clear();return;}
         row(out,"J",ticket);
     }
     row(out,"H",area,sid,pc,count,ticket);
@@ -389,7 +351,7 @@ static void mapData(S& out,P game,P scene,P player,int flags,bool refresh){
     float ox=real(mn,"X"),oy=real(mn,"Z");
     P city=field(info,"CityName"),room=field(info,"SceneName");
     S key=str(city)+"."+str(room)+"."+to_string(z);
-    S title=str(invoke(cls(field(game,"_saveManager")),nullptr,"GetSaveLocation",{city,room}));
+    S title=str(invoke(sceneNameClass,nullptr,"Get",{city,room}));
     P entity=field(field(game,"_playerGamePlayManager"),"_playerActorGameEntity");
     P rot=call(call(entity,"get_Transform"),"get_EulerAngles");
     int px=val(pos,"m_X",val(pos,"x",-1)),py=val(pos,"m_Y",val(pos,"y",-1));
@@ -513,7 +475,12 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
     companion(out,game,scene,player,inv,progress,team,session,page,action,id,who,slot,active,fighting,state);
     if(action==12)action=0;
     if(action==11)action=0; // A closed screen must not receive stale input.
-    if(action==7&&fighting){bool on=id!=0;call(bm,"SetAutomaticBattle",{&on});}
+    if(action==7&&fighting){
+        // v0.99 removed the global auto preference. Use the active party profiles instead.
+        bool on=id!=0;int ally=0;
+        if(on)call(session,"SetAutomatic",{&ally,&on});
+        else call(bm,"StopAutomaticBattle");
+    }
     else if(action==13){
         bool ok=setMazeSaving(settings,id);
         row(out,"R",S(ok?(id?"已开启迷宫随时存档":"已关闭迷宫随时存档"):"无法修改迷宫随时存档，请稍后再试"));
@@ -525,7 +492,8 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
             &&!num(call(sm,"get_IsOverworldSuspendedForBattle"))
             &&!num(call(saves,"get_IsRestoring"))
             &&num(call(script,"GetNumberOfRunningScripts"))==0;
-        S result=ok?str(call(movement,"RecoverStuckPlayer",{scene})):"请在可自由行动时使用脱困。";
+        float maxDistance=INFINITY; // The same default as the system menu.
+        S result=ok?str(call(movement,"RecoverStuckPlayer",{scene,&maxDistance})):"请在可自由行动时使用脱困。";
         if(ok&&result.empty())result="未能检查脱困状态，请稍后再试";
         row(out,"R",result);
     }else if(action>0&&action!=9){

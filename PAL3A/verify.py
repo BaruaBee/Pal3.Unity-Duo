@@ -19,7 +19,7 @@ with zipfile.ZipFile(apk) as z:
     for name in classes:assert ('Lduo/'+name+';').encode() in dex
     assert '双屏项目免费开源，请勿付费购买'.encode() in dex
     assert b'github.com/BaruaBee/Pal3.Unity-Duo' in dex and b'BaruaBee' in dex
-    assert '0.97.12'.encode('utf-16le') in z.read('AndroidManifest.xml')
+    assert '0.99.13'.encode('utf-16le') in z.read('AndroidManifest.xml')
     panel=Path(__file__).with_name('Panel.java').read_text(encoding='utf8')
     skin=re.search(r'EXPLORATION_SKIN=(\d+)',panel)[1]
     assert f'assets/duoskin/{skin}.png' in z.namelist()
@@ -67,13 +67,15 @@ with zipfile.ZipFile(apk) as z:
     assert b'Java_duo_Game_tick' in own
     metadata=z.read(METADATA)
     for symbol in ('_gameSettings','get_GameSpeed','get_timeScale','set_timeScale','_battleManager',
-                   '_selectionButtons','CanCommitSelection','_selectionOwner','_cameraTransform','_miniGameHost','_saveManager',
-                   '_playerActorMovementController','RecoverStuckPlayer','get_AllowMazeSaving','TrySaveGlobalSettings',
+                   '_selectionOwner','_cameraTransform','_miniGameHost','_saveManager',
+                   '_playerActorMovementController','RecoverStuckPlayer','get_AllowMazeSaving','get_AlwaysEnableJusticeBook','TrySaveGlobalSettings',
                    'get_IsTurnBasedCombatEnabled','get_IsLoadingScene','get_IsOverworldSuspendedForBattle',
                    'get_IsRestoring','GetNumberOfRunningScripts'):
         assert symbol.encode()+b'\0' in metadata and symbol.encode()+b'\0' in own,symbol
-    for symbol in ('GetSlotCardData','get_Occupied','_primary','_backup','_loadGeneration','_nativeView',
-                   'get_CanLoadFromCurrentLocation','get_IsInInitView','LoadSlot','Readable','RecoveredBackup','Modified',
+    for symbol in ('_view','get_ChoiceCount','CommitChoice','CanAcceptChoiceInput','_selectionWaiter',
+                   'SceneDisplayName','_owner','_party','_browse','get_Current','ItemId','SetAutomatic','StopAutomaticBattle',
+                   '<ShowChoices>g__Choose|0','GetSlotCardData','get_Occupied','_primary','_backup','_loadGeneration','get_HasMenuHost','ForSelection',
+                   'get_CanLoadFromCurrentLocation','get_IsInInitView','RestoreSlot','Readable','RecoveredBackup','Modified',
                    'IsDirectlyInteractable','get_CanCollectReward','CollectableObject','RareChestObject','ChestObject'):
         assert symbol.encode()+b'\0' in metadata and symbol.encode()+b'\0' in own,symbol
     assert all(s.encode() in dex for s in ('自动存档历史','地图 · 可拾取物','地图 · 宝箱','mapLoot'))
@@ -81,7 +83,7 @@ with zipfile.ZipFile(apk) as z:
     assert '跟随全局'.encode() in dex
     assert '检查并脱困'.encode() in dex and '迷宫随时存档'.encode() in dex
     assert all(key in own for key in [b'_pageText',b'FormationRules',b'CanCoAttack',b'GetSkills',
-        b'_nativeTradeScrollContext', b'ActorEnablePlayerControlCommand', b'CorpsePercent'])
+        b'TradeScreen', b'ActorEnablePlayerControlCommand', b'CorpsePercent'])
     assert b'marks:' in dex and b'dialogueHistory' in dex
     assert b'_cameraTransform' in own and b'cameraUp' in dex
     assert b'mapMode' not in dex

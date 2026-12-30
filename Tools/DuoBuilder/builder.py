@@ -19,9 +19,10 @@ from resources import FILTERS, identify, CUBE, COMPAT, encode
 
 ROOT = Path(getattr(sys,'_MEIPASS',Path(sys.modules['sealed'].__file__).parent))/'runtime'
 HOME = Path(os.environ.get('LOCALAPPDATA',Path.home()))/'Pal3DuoBuilder'
-VERSIONS = {'PAL3':'16','PAL3A':'12'}
-UPSTREAM = 'https://github.com/0x7c13/Pal3.Unity/releases/download/v0.97/'
-RELEASE = 'https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.97'
+MAX_PLAYER_BYTES = 256*MB
+VERSIONS = {'PAL3':'17','PAL3A':'13'}
+UPSTREAM = 'https://github.com/0x7c13/Pal3.Unity/releases/download/v0.99/'
+RELEASE = 'https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.99'
 
 
 class Cancelled(Exception):
@@ -54,7 +55,7 @@ def runtime(edition,check):
     return sys.modules['pack'],sys.modules['events'],sys.modules['choices']
 
 def player_file(edition,manual,expected,work,progress,check):
-    stem=edition+'_v0.97_Android'
+    stem=edition+'_v0.99_Android'
     cache=HOME/'player'/(stem+'.apk')
     if not manual and cache.is_file() and hash_file(cache,check)==expected:
         return cache
@@ -70,14 +71,14 @@ def player_file(edition,manual,expected,work,progress,check):
         src=work/'download.zip'
         url=UPSTREAM+stem+'.zip'
         try:
-            req=urllib.request.Request(url,headers={'User-Agent':'Pal3DuoBuilder/1.6'})
+            req=urllib.request.Request(url,headers={'User-Agent':'Pal3DuoBuilder/1.7'})
             with urllib.request.urlopen(req,timeout=30) as response,src.open('xb') as out:
                 if not response.url.startswith('https://'):
                     raise ValueError('下载地址异常')
                 while block:=response.read(256*1024):
                     check()
                     out.write(block)
-                    if out.tell()>160*MB:
+                    if out.tell()>MAX_PLAYER_BYTES:
                         raise ValueError('播放器超出预期大小')
                     progress(18+min(10,out.tell()//(10*MB)),'下载上游播放器',f'{out.tell()/MB:.1f} MB  ·  {stem}.zip')
         except OSError as err:
@@ -86,7 +87,7 @@ def player_file(edition,manual,expected,work,progress,check):
     try:
         with zipfile.ZipFile(src) as z:
             info=z.getinfo(stem+'.apk')
-            if info.file_size>160*MB:
+            if info.file_size>MAX_PLAYER_BYTES:
                 raise ValueError('播放器大小异常')
             with z.open(info) as source,apk.open('xb') as out:
                 while block:=source.read(MB):
@@ -230,7 +231,7 @@ def build(edition,game,output,player,keys,progress,check):
     filename=f'{edition}-Duo-Lite-Plus-v{VERSIONS[edition]}{suffix}-arm64'
     with tempfile.TemporaryDirectory(prefix='.duo-',dir=dest) as temp:
         work=Path(temp)
-        progress(18,'检查播放器','Pal3.Unity  v0.97')
+        progress(18,'检查播放器','Pal3.Unity  v0.99')
         apk=player_file(edition,player,tools.BASE,work,progress,check)
         check()
         progress(29,'生成下屏资源','菜单图块、剧情触发点和好感选项')

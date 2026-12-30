@@ -1,12 +1,12 @@
-# 仙剑三 · 双屏 / RP Duo Lite Plus 测试版 16
+# 仙剑三 · 双屏 / RP Duo Lite Plus 测试版 17
 
-双屏打包工具 v1.6 Beta 可自动识别 Steam 和方块单机版目录。正传已建立 Steam 和方块单机版两套哈希清单。[玩家使用说明](../Tools/DuoBuilder/使用说明.txt)包含离线打包和旧签名复用步骤。下文为源码构建说明。
+双屏打包工具 v1.7 Beta 可自动识别 Steam 和方块单机版目录。正传已建立 Steam 和方块单机版两套哈希清单。[玩家使用说明](../Tools/DuoBuilder/使用说明.txt)包含离线打包和旧签名复用步骤。下文为源码构建说明。
 
-基于 [Pal3.Unity v0.97](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.97) 的 Android ARM64 本地适配。独立应用 ID 为 `org.rpduo.pal3x`。上层 Unity 工程同步了显示文案修改。双屏功能通过本目录的构建入口打包。
+基于 [Pal3.Unity v0.99](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.99) 的 Android ARM64 本地适配。独立应用 ID 为 `org.rpduo.pal3x`。上层 Unity 工程同步了显示文案修改。双屏功能通过本目录的构建入口打包。
 
 古董鉴定、打苍蝇、冰风谷滑雪和行船支持下屏操作。滑雪全程使用独立雪道图。探索地图可[切换固定朝向或跟随镜头](../README.md#探索地图朝向)。详见[小游戏下屏操作](../README.md#小游戏下屏操作)。构建时保留同级的 `DuoShared/`。修改 `MiniPanel.h` 后请重新编译原生库。
 
-本版从运行信息和简繁体彩蛋对话中移除了加群及关注邀请，启动页保留复刻版作者署名。在「游戏设置 → 游戏 → 运行信息显示」选择「关闭」可隐藏整行。使用预编译播放器时，pack.py 在本地更新四条显示文本，保留字符串编号和其余资源。首次升级请勿使用 -ReuseData。
+本版从运行信息和简繁体彩蛋对话中移除了加群及关注邀请，启动页保留复刻版作者署名。在「游戏设置 → 游戏 → 运行信息显示」选择「关闭」可隐藏整行。使用预编译播放器时，pack.py 在本地更新启动提示、运行信息、首页和简繁体对话显示文本，保留字符串编号和其余资源。首次升级请勿使用 -ReuseData。
 
 [返回两作首页](../README.md) · [问情篇构建与安装](../PAL3A/README.md)
 
@@ -22,8 +22,10 @@ cd Pal3Duo
 ## 准备文件
 
 1. 获取本 fork 的 `rp-duo` 分支，保留完整目录。下面的命令从项目根目录执行。请使用 Windows 和 PowerShell 7.6，安装 Python 3.9 以上版本、JDK 21、Android 平台 36、Build Tools 36.0.0 与 NDK r27d。将 `JAVA_HOME` 和 `ANDROID_HOME` 指向相应安装目录。
-2. 从 [上游 v0.97 发布页](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.97) 取得 `PAL3_v0.97_Android.zip`，解压出 `PAL3_v0.97_Android.apk`。请选择本篇，勿用 PAL3A 或其他版本。播放器 APK 的 SHA-256 应为 `b05f4a539e8af6d39717d7c40740b06a0df659185d2ec42f06870659b48aa462`。
+2. 从 [上游 v0.99 发布页](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.99) 取得 `PAL3_v0.99_Android.zip`，解压出 `PAL3_v0.99_Android.apk`。请选择本篇，勿用 PAL3A 或其他版本。播放器 APK 的 SHA-256 应为 `d3913802ba86cbee2d317150b5540f9fde4bbaef9e2b7ff742b090e5b17526ed`。
 3. 在本机准备已安装的 Steam 版或方块单机版《仙剑奇侠传三》，目录下应有 `basedata`、`scene`、`movie`、`music` 和 `snd`。原始游戏目录只读，构建目录和 APK 输出都请放在仓库及游戏目录之外。预留至少 10 GB 临时空间。
+
+**升级提示**　v0.99 支持 v2 至 v6 存档。记录角色徘徊中心时可能写出 v5，记录图鉴或迷宫探索等信息时可能写出 v6。v0.97 最多支持 v4，回退时请使用升级前的备份。
 
 ## 本地构建
 
@@ -31,9 +33,9 @@ cd Pal3Duo
 
 ```powershell
 $game = 'E:/Games/PAL3'
-$player = 'E:/LocalBuild/PAL3_v0.97_Android.apk'
+$player = 'E:/LocalBuild/PAL3_v0.99_Android.apk'
 $build = 'E:/LocalBuild/duo'
-$apk = 'E:/LocalBuild/PAL3-Duo-v16-arm64.apk'
+$apk = 'E:/LocalBuild/PAL3-Duo-v17-arm64.apk'
 $sdk = $env:ANDROID_HOME
 
 ./Duo/Build.ps1 `
@@ -57,7 +59,7 @@ python ./Duo/verify.py $apk $game
 - 在「更多 → 探索辅助」分别设置主线、支线、对话好感和下屏作答。轻触一行立即提交，滑出再松开可取消。点「等到超时」锁定下屏回应，再点可解除锁定。计时照常进行，手柄和上屏仍能作答。未识别时请通过上屏或手柄选择。该页还可切换游戏自身的「迷宫随时存档」并使用「检查并脱困」，点「展开说明」查看限制。
 - 长按下屏底栏约一秒保存当前下屏截图。图片位于应用外部文件目录的 `DuoScreens` 中。
 
-测试版 16 的版本号为 0.97.16，versionCode 为 97016。播放器、应用版本或原版数据变化后应重新生成 base.apk。修改原生代码或支线规则后应重新编译 libduo.so。默认完整构建即可，复用时请留意这两项限制。
+测试版 17 的版本号为 0.99.17，versionCode 为 99017。播放器、应用版本或原版数据变化后应重新生成 base.apk。修改原生代码或支线规则后应重新编译 libduo.so。默认完整构建即可，复用时请留意这两项限制。
 
 ## 设计
 
@@ -69,13 +71,13 @@ python ./Duo/verify.py $apk $game
 - choices.py 根据上游 PAL3 命令类型读取 SCE 指令，以文件、脚本号、显示指令之后的字节位置作为选项键。对普通选项按索引追踪相等比较、跳转和指令 43。限时选择以回应为 1、超时为 0。单独校对了泪眼问花两次读取同一变量、玄天异果金钱判断与玉蝉出牙环物品分支。构建时生成 choices.tsv 和 side.inc。更新游戏数据或改变脚本时，需要重新核查分支和测试。
 - side.inc 在原生模块编译时加入，匹配 44 处脚本规则。39 处在 SCN 有直接的角色或物件引用，部分其余脚本由运行时改绑或被其他脚本调用。仅当前层存在已激活实体时可以定位。多个区域共用脚本时取离玩家最近的区域中心。重建规则时不要使用 -ReuseNative。
 - bridge.cpp 在对话进行时读取 _selectionOwner 或 _activeDialogue、脚本位置和选项数量。由 Panel.java 匹配 76 组普通选择和 32 处限时回应，其中 28 组普通选择和 30 处限时回应带好感信息。N 和 W 表示不含好感预览的普通选择和限时回应，空列必须保留。
-- 下屏触摸请求携带本次对话编号、选项下标和选项数量。在 UnityMain 线程重新检查对话标识，普通选择只触发当前按钮的原生监听器。由游戏执行 CanCommitSelection、恢复状态并解开脚本等待。限时回应使用当前对话的跳过请求，若仍在打字则在同一次限时回应内继续确认。等到超时仅锁定下屏回应，计时和手柄继续由游戏处理。失配时不提交。
+- 下屏触摸请求携带本次对话编号、选项下标和选项数量。在 UnityMain 线程重新检查对话标识，普通选择使用 UI Toolkit 的 CanAcceptChoiceInput 和 CommitChoice，由游戏恢复状态并解开脚本等待。限时回应使用当前对话的跳过请求，若仍在打字则在同一次限时回应内继续确认。等到超时仅锁定下屏回应，计时和手柄继续由游戏处理。失配时不提交。
 - guide.tsv 每行依次为地区编号列表、节名、四条短提示。按地区筛选，不推断任务状态。当前章节存入应用的 SharedPreferences。参考资料见下文。
 - Panel.java 负责副屏触控、分类、缩放、标记与战斗状态。地图使用当前导航层的可通行网格，原始精细地图和物品模型留在主屏。
-- bridge.cpp 在 UnityMain 消息循环中通过 IL2CPP 导出接口读取和调用本应用的托管对象，按游戏状态限制操作。界面线程不持有引擎对象。与 v0.97 的类名和字段绑定，升级引擎后需重新检查。
+- bridge.cpp 在 UnityMain 消息循环中通过 IL2CPP 导出接口读取和调用本应用的托管对象，按游戏状态限制操作。界面线程不持有引擎对象。与 v0.99 的类名和字段绑定，升级引擎后需重新检查。
 - pack.py 固定校验上游 APK 的 SHA-256，保留 Unity 运行库与原始 DEX，添加本工程的启动页、副屏和原生模块。UnityPlayerActivity.stub 仅编译期使用。新应用由本地生成的独立证书签名。
-- 「迷宫随时存档」读取并切换 `GameSettings.AllowMazeSaving`：调用四参数 `TrySaveGlobalSettings` 时传入当前战斗开关和全局速度，成功后回读状态。「检查并脱困」复用 `ActorMovementController.RecoverStuckPlayer` 并沿用上游要求的自由行动前置检查。快捷存档失败时区分迷宫未开随时存档、无空槽和写入失败。只有 `SaveGameStateToSlot` 成功后才会继续加钱、恢复或添加物品。
-- 正传的限时对白下屏提示改用游戏自身的 `DialogueManager.ReactionExpired` 判定。v0.97 中正传在 4 秒整仍可作答，问情篇到达 4 秒时关闭。游戏暂停时不再发送跳过请求。
+- 「迷宫随时存档」读取并切换 `GameSettings.AllowMazeSaving`：调用五参数 `TrySaveGlobalSettings` 时保留当前战斗开关、全局速度及 AlwaysEnableJusticeBook 设置，成功后回读状态。「检查并脱困」复用 `ActorMovementController.RecoverStuckPlayer` 并沿用上游要求的自由行动前置检查。快捷存档失败时区分迷宫未开随时存档、无空槽和写入失败。只有 `SaveGameStateToSlot` 成功后才会继续加钱、恢复或添加物品。
+- 正传的限时对白下屏提示改用游戏自身的 `DialogueManager.ReactionExpired` 判定。v0.99 中正传在 4 秒整仍可作答，问情篇到达 4 秒时关闭。游戏暂停时不再发送跳过请求。
 
 ## 攻略资料
 

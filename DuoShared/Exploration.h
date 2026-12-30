@@ -46,7 +46,7 @@ static bool loadHistory(S& out,P game,P saves,bool active,int slot,int ticket){
        num(call(field(game,"_scriptManager"),"GetNumberOfRunningScripts"),-1)!=0||
        num(call(field(game,"_sceneManager"),"get_IsLoadingScene")))
         return fail("请在主菜单或允许读档的场景中恢复");
-    if(!menu||!field(menu,"_nativeView"))return fail("读档菜单尚未就绪");
+    if(!num(call(menu,"get_HasMenuHost"))||field(menu,"_slotProgress"))return fail("读档菜单尚未就绪");
     for(auto& entry:autoSlots){
         if(!ticket||slot!=entry.index||ticket!=entry.ticket)continue;
         P card=one(saves,"GetSlotCardData",slot);
@@ -60,7 +60,15 @@ static bool loadHistory(S& out,P game,P saves,bool active,int slot,int ticket){
         }
         // Reuse the game's load validation, UI handoff and rollback path.
         int before=val(saves,"_loadGeneration");
-        call(menu,"LoadSlot",{&slot,revision});
+        // LoadSlot now opens a delayed overlay bound to the upper menu.
+        // A lower-screen request has no upper save page and no mouse click.
+        P selected=call(revision,"ForSelection",{&entry.recovered});
+        P restore=class_get_method_from_name(cls(menu),"RestoreSlot",3);
+        P intType=class_from_name(get_corlib(),"System","Int32");
+        if(!selected||!restore||!intType)return fail("读档接口不可用");
+        P args[]={value_box(intType,&slot),selected,nullptr},error=nullptr;
+        runtime_invoke_convert_args(restore,menu,args,3,&error);
+        if(error)return fail("读档未完成，请查看上屏");
         if(before==val(saves,"_loadGeneration")&&!num(call(saves,"get_IsRestoring")))
             return fail("未能读档，请刷新或查看上屏");
         for(auto& item:autoSlots)item.ticket=0;

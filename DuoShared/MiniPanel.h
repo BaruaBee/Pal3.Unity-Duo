@@ -1,4 +1,4 @@
-// Shared by the two pinned v0.88 players. Never keep Unity objects between polls.
+// Shared by the two pinned v0.99 players. Never keep Unity objects between polls.
 #pragma once
 static P duoProp(P o,const char* getter,const char* backing){
     P x=field(o,backing);
@@ -127,7 +127,7 @@ static void duoSki(S& out,P session,P st,int id,bool force){
     }
     row(out,"MB",val(session,"_ballVisible")?pct(real(session,"_ballDistance")):-1,
         duoInt(st,"WarningVisible"),duoInt(st,"Success"),val(session,"_overflow"));
-    // Same six nodes as SkiSession v0.88. This is a course preview, not collision detection.
+    // Same six nodes as SkiSession v0.99. This is a course preview, not collision detection.
     int step=(n-6*260)/6;
     row(out,"MS",pct(progress),duoInt(st,"Seconds"),val(field(st,"_collected"),"_size"),
         pct(ds[300+step]),pct(ds[300+step*2]),pct(ds[300+step*3]),
@@ -137,7 +137,7 @@ static void duoSki(S& out,P session,P st,int id,bool force){
 // M: kind, canvas instance, phase, accepts input, detail, caption.
 // Only send the action to the exact instance and phase that produced the controls.
 static bool duoMini(S& out,P game,int action,int token,int op,int expected){
-    P screen=duoCurrent(game),canvas=field(screen,"_canvas");
+    P screen=duoCurrent(game),canvas=field(screen,"_owner");
     S title=str(call(canvas,"get_name"));
     int kind=0,phase=0,detail=0;
     P owner=nullptr; S caption;
@@ -153,14 +153,25 @@ static bool duoMini(S& out,P game,int action,int token,int op,int expected){
     detail=phase==0?int(field(owner,"_placingTrap")!=nullptr):val(owner,"_prop");
 #else
     P st=nullptr;
-    if(title=="古董鉴定")kind=1;
+    if(title=="古董鉴定"||title=="古董鑑定")kind=1;
     else if(title=="打苍蝇")kind=2;
-    else if(title=="滑雪 · 冰风谷")kind=3;
+    else if(title=="滑雪 · 冰风谷"||title=="滑雪 · 冰風谷")kind=3;
     else if(!screen){
         owner=field(game,"_sailingMiniGame");
         if(!val(owner,"_running")||!num(call(owner,"get_CanControl")))return false;
         kind=4;canvas=field(owner,"_hud");ready=true;
-        phase=val(owner,"_segment");detail=val(owner,"_hp");caption=duoText(field(owner,"_status"));
+        phase=val(owner,"_segment");detail=val(owner,"_hp");
+        // The UI Toolkit HUD split its old status text into three labels.
+        caption=duoText(field(owner,"_routeLabel"));
+        S health=duoText(field(owner,"_healthLabel")),gear=duoText(field(owner,"_speedLabel"));
+        if(caption.empty())caption="航段 "+to_string(phase+1);
+        caption+=" · "+(health.empty()?"船体 "+to_string(detail):health);
+        if(!gear.empty()){
+            static const char* gears[]={"一挡","二挡","三挡","四挡"};
+            static const char* speeds[]={"低速","中速","高速","全速"};
+            for(int i=0;i<4;i++)if(gear==gears[i]){gear=speeds[i];break;}
+            caption+=" · "+gear;
+        }
     }else return false;
     if(kind==1||kind==3){
         owner=field(field(screen,"Tick"),"m_target");

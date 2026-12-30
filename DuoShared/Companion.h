@@ -138,22 +138,19 @@ static void leaders(S& out,P game,P scene,P team,P player,bool active,int action
     }
     if(maze&&current>=0&&current<5&&(mask&(1<<current))&&(mask&(mask-1)))row(out,"XL",current,mask,key);
 }
-// NativeRenderTradeBrowser sets the selected row as _preferred on every rebuild.
-// Hover/focus alone is not a purchase selection. Never call trade or equip from here.
+// Read the current offer only. The upper screen owns purchase confirmation.
 static void compareShop(S& out,P game,P progress,P inv,P team){
-    P menu=field(game,"_mainMenu");
-    if(val(menu,"_nativePage",-1)!=10)return;
-    P view=field(menu,"_nativeView"),context=field(menu,"_nativeTradeScrollContext");
-    if(!context||!val(context,"Purchase")||!num(call(view,"get_IsVisible")))return;
-    S label=str(call(field(view,"_preferred"),"get_name"));
-    if(label.empty())return;
+    P menu=field(game,"_mainMenu"),trade=field(menu,"_party");
+    if(!trade||strcmp(class_get_name(cls(trade)),"TradeScreen")||
+       !num(call(menu,"get_IsOpen"))||val(trade,"_mode")!=1||!val(field(trade,"_browse"),"Purchase"))return;
+    int item=val(call(trade,"get_Current"),"ItemId",-1);
+    if(item<0)return;
     catalog(inv);
-    int item=0,type=0;
-    for(auto& e:items)if(e.second.name==label&&e.second.type>=7&&e.second.type<=11){
-        if(item)return; // Ambiguous names do not justify an attribute prediction.
-        item=e.first;type=e.second.type;
-    }
-    if(!item)return;
+    auto offer=items.find(item);
+    if(offer==items.end())return;
+    int type=offer->second.type;
+    if(type<7||type>11)return;
+    S label=offer->second.name;
     int start=type==11?0:type==8?1:type==7?2:type==9?3:4;
     row(out,"XT",label,start,item,num(one(inv,"GetQuantity",item)));
     for(int id=0;id<5;id++){

@@ -2,7 +2,7 @@
 from pathlib import Path
 import hashlib,struct,sys,zipfile,shutil
 from struct import pack,unpack_from
-BASE='d96a3679530329aaa3364c015fe2ffa91b3e6290426a94801b825392a6c69dd3'
+BASE='84862968ede77c448a725930069d046c942b5991354e52267aafef30b3f823c0'
 PKG='org.rpduo.pal3ax'
 def u(b,i):return unpack_from('<I',b,i)[0]
 def manifest(b):
@@ -18,7 +18,7 @@ def manifest(b):
     names[names.index('com.Jackil.PAL3A')]=PKG
     names[names.index('com.unity3d.player.UnityPlayerActivity')]='duo.Game'
     names.extend(['duo.Start','android.permission.SYSTEM_ALERT_WINDOW','问情篇 · 双屏'])
-    names.append('0.97.12')
+    names.append('0.99.13')
     offsets=bytearray(); data=bytearray()
     for s in names:
         offsets+=pack('<I',len(data))
@@ -44,7 +44,7 @@ def manifest(b):
     for i,(kind,name,x) in enumerate(chunks):
         if kind==258 and name=='manifest':
             change(x,'versionName',n+3)
-            struct.pack_into('<I',x,attr(x,'versionCode')+16,97012)
+            struct.pack_into('<I',x,attr(x,'versionCode')+16,99013)
         if kind==258 and name=='application':change(x,'label',n+2)
         if i==start:
             launch=x.copy();change(launch,'name',n)
@@ -78,6 +78,7 @@ def display_text(data):
               '游戏最新的进度和通知请在B站关注UP主<color=#F1D49A>“柒才”</color>获取第一手信息。'
               '或者加入复刻版<nobr>QQ交流群：<color=#F1D49A>252315306</color>。</nobr>').encode()
     edits = [
+        ('   Q群: 252315306'.encode(), b''),
         (notice, '双屏项目免费开源，请勿付费购买。'.encode()),
         (' · '.encode()+channel, b''),
         ('(复刻版) '.encode()+channel, '(复刻版)'.encode()),
@@ -103,7 +104,9 @@ def display_text(data):
 
 def check_display_text(data):
     _, _, lines = literal_table(data)
-    if not any('用户须知'.encode() in line and b'github.com/0x7c13/Pal3.Unity' in line
+    if '用户须知'.encode() not in lines or '柒才(0x7c13)'.encode() not in lines:
+        raise ValueError('Missing title or author credit')
+    if not any(b'github.com/0x7c13/Pal3.Unity' in line
                and '双屏项目免费开源'.encode() in line for line in lines):
         raise ValueError('Missing project notice or upstream credit')
     if any(b'252315306' in line or 'B站'.encode() in line for line in lines):
@@ -151,7 +154,7 @@ if __name__=='__main__':
     else:
         with zipfile.ZipFile(build/'base.apk') as base:
             check_display_text(base.read(METADATA))
-            if '0.97.12'.encode('utf-16le') not in base.read('AndroidManifest.xml'):
+            if '0.99.13'.encode('utf-16le') not in base.read('AndroidManifest.xml'):
                 raise ValueError('Stale version. Rebuild without -ReuseData.')
         shutil.copyfile(build/'base.apk',build/'raw.apk')
         with zipfile.ZipFile(build/'raw.apk','a',allowZip64=False) as z:
