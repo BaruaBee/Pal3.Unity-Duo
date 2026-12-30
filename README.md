@@ -2,13 +2,14 @@
 
 上屏用手柄探索和战斗，下屏查看地图、整理行囊。遇到剧情选择时，轻触下屏就能作答。《问情篇》还支持表情回应和好感预览。
 
-**双屏版 v1.7 Beta · 本地测试版**　[使用说明](Tools/DuoBuilder/使用说明.txt)
+**[双屏版 v1.7 Beta](https://github.com/BaruaBee/Pal3.Unity-Duo/releases/tag/duo-builder-v1.7-beta)** · [文件校验值](https://github.com/BaruaBee/Pal3.Unity-Duo/releases/download/duo-builder-v1.7-beta/SHA256SUMS.txt) · [打包工具使用说明](Tools/DuoBuilder/使用说明.txt)
 
 两种安装方式任选其一，均需自备正版游戏资源。
 
-- **直接安装**　正传 v17 和问情篇 v13 各有独立的 ARM64 安装包。个人完整版已包含本地资源，首次启动会解包。数据导入版文件名含 Import，含双屏界面图块和选项索引，不含原版 CPK 数据包。
-- **导入目录**　将原版目录复制到掌机，例如 Download/Duo/PAL3 或 Download/Duo/PAL3A。进入游戏后选择「系统文件」，打开含 basedata、scene、movie、music、snd 的那一级目录，点「使用此文件夹」并允许访问，等待导入完成。
-- **电脑打包**　完整解压 Windows x64 便携工具，用自己的原版目录生成个人安装包。
+- **掌机直接安装**　按作品下载 ARM64 数据导入版 [正传 v17](https://github.com/BaruaBee/Pal3.Unity-Duo/releases/download/duo-builder-v1.7-beta/PAL3-Duo-Lite-Plus-v17-Import-arm64.apk) 或 [问情篇 v13](https://github.com/BaruaBee/Pal3.Unity-Duo/releases/download/duo-builder-v1.7-beta/PAL3A-Duo-Lite-Plus-v13-Import-arm64.apk)。两作可以同时安装。APK 含双屏界面图块和选项索引，不含原版 CPK 数据包。
+- **电脑打包**　完整解压 [Windows x64 便携工具](https://github.com/BaruaBee/Pal3.Unity-Duo/releases/download/duo-builder-v1.7-beta/Pal3DuoBuilder-v1.7-beta-win64.zip)，用自己的原版目录生成个人安装包。
+
+**首次导入**　将原版目录复制到掌机，例如 `Download/Duo/PAL3` 或 `Download/Duo/PAL3A`。进入游戏后选择「系统文件」，打开含 basedata、scene、movie、music、snd 的那一级目录，点「使用此文件夹」并允许访问，等待导入完成。
 
 从自行打包的版本切换到公开 APK 时，签名可能不同。请先导出存档。若要覆盖安装，请沿用原签名自行打包。
 
@@ -27,7 +28,7 @@
 
 本版使用已校验的本地游戏资源副本，覆盖 Steam 两作和方块正传。RP Duo Lite Plus 真机、实体手柄、全部小游戏与全流程通关尚未完成本版回归。
 
-## 下屏新功能
+## 下屏功能与数据导入
 
 - **自动存档历史**位于「更多」底部。按时间从新到旧列出最近五份自动档，显示地点和金钱。点击刷新可重新检查记录。主菜单或允许读档的自由行动场景可点选并确认恢复，未保存进度会丢失。选中后若存档已轮换，需重新选择。「快捷存档」仍只使用空白手动槽。
 - **地图标记**位于「更多 → 探索辅助」。可拾取物用青色菱形，宝箱用金色箱子，两项独立开关，初始均关闭。仅显示当前层，随地图缩放和旋转。标记代表场景中的交互对象，背包容量、宝箱解锁和路径限制仍由游戏判定。
@@ -55,7 +56,7 @@
 | 仙剑奇侠传三 | 测试版 17 | [Duo/](Duo/) | [正传构建与安装](Duo/README.md) |
 | 仙剑奇侠传三外传 · 问情篇 | 测试版 13 | [PAL3A/](PAL3A/) | [问情篇构建与安装](PAL3A/README.md#本地构建) |
 
-本地测试分支为 `duo-v0.99`。两作共用 [Pal3.Unity v0.99](https://github.com/0x7c13/Pal3.Unity/tree/v0.99) 工程和 [DuoShared](DuoShared/) 双屏模块。手动构建时请分开存放两作的播放器、游戏数据和构建目录。
+默认分支为 `rp-duo`。两作共用 [Pal3.Unity v0.99](https://github.com/0x7c13/Pal3.Unity/tree/v0.99) 工程和 [DuoShared](DuoShared/) 双屏模块。手动构建时请分开存放两作的播放器、游戏数据和构建目录。
 
 Windows 工具的源码与重建步骤见 [Tools/DuoBuilder](Tools/DuoBuilder/README.md)。便携包使用预编译的双屏模块，打包时从本地资源生成界面图块和剧情索引，完成组装、对齐、签名和资源校验。
 
