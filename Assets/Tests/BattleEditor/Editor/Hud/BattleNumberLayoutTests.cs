@@ -13,6 +13,78 @@ namespace Pal3.BattleEditor.Tests
     public sealed class BattleNumberLayoutTests
     {
         [Test]
+        public void MissDriftsFromLowerLeftToUpperRightThroughoutItsLifetime()
+        {
+            var anchor = new Vector2(400, 300);
+            Rect path = BattlePreview.MissPath(anchor, 0, 1);
+            Vector2 previous = BattlePreview.MissBounds(path, 0, 1).center;
+            Vector2 start = previous;
+            Assert.That(start.x, Is.LessThan(anchor.x));
+            Assert.That(start.y - anchor.y, Is.InRange(10f, 16f));
+            for (int tick = 1; tick <= 50; tick++)
+            {
+                Rect glyph = BattlePreview.MissBounds(path, tick / 50f, 1);
+                Assert.That(glyph.xMax, Is.LessThanOrEqualTo(path.xMax + .001f));
+                Assert.That(glyph.yMin, Is.GreaterThanOrEqualTo(path.yMin - .001f));
+                Vector2 next = glyph.center;
+                Assert.That(next.x, Is.GreaterThan(previous.x));
+                Assert.That(next.y, Is.LessThan(previous.y));
+                previous = next;
+            }
+            Assert.That(previous.x, Is.GreaterThan(anchor.x));
+            Assert.That(previous.x - start.x, Is.LessThan(30f));
+            Assert.That(start.y - previous.y, Is.LessThan(24f));
+        }
+
+        [TestCase(1f, 300f)]
+        [TestCase(1.5f, 300f)]
+        [TestCase(1.8f, 411.59256f)] // Fractional screen projection at 1920 x 1080.
+        [TestCase(1.8f, 160f)]
+        [TestCase(1.8f, 10f, true)]
+        public void RepeatedMissesSharePartOfTheLetterHeight(float scale, float y, bool below = false)
+        {
+            var anchor = new Vector2(400, y);
+            var safe = new Rect(0, 0, 800 * scale, 600 * scale);
+            var path = BattlePreview.MissPath(anchor, 0, scale);
+            var placed = new List<BattlePreview.NumberGroup>();
+            Rect previous = default;
+            for (int i = 0; i < 3; i++)
+            {
+                Rect row = BattlePreview.PlaceNumber(path, anchor, safe, scale, placed, i, miss: true);
+                Rect glyph = BattlePreview.MissBounds(row, 0, scale);
+                if (i > 0)
+                {
+                    float spacing = below ? glyph.y - previous.y : previous.y - glyph.y;
+                    Assert.That(spacing, Is.InRange(glyph.height * .45f, glyph.height * .8f));
+                    Assert.That(previous.Overlaps(glyph), Is.True);
+                }
+                placed.Add(new BattlePreview.NumberGroup { Anchor = anchor, Bounds = row, Miss = true });
+                previous = glyph;
+            }
+        }
+
+        [Test]
+        public void NearbyDamageCannotSwitchMissRowsMidFlight()
+        {
+            var safe = new Rect(0, 0, 800, 600);
+            var anchor = new Vector2(400, 300);
+            Rect path = BattlePreview.MissPath(anchor, 0, 1);
+            var placed = new List<BattlePreview.NumberGroup>();
+            Rect Place(float age)
+            {
+                placed.Clear();
+                Vector2 target = anchor - Vector2.up * 40;
+                var hit = new Rect(0, 0, 84, 24) { center = target - Vector2.up * BattlePreview.DamageLift(age) };
+                var group = new BattlePreview.NumberGroup { Anchor = target, Bounds = hit };
+                group.IncludeHit(hit.size, BattlePreview.LaunchOffset(age), false);
+                group.Place(safe, 1, placed, 0);
+                placed.Add(group);
+                return BattlePreview.PlaceNumber(path, anchor, safe, 1, placed, 1, miss: true);
+            }
+            Assert.That(Place(.14f), Is.EqualTo(Place(.12f)));
+        }
+
+        [Test]
         public void DamageStrikesQuicklySettlesThenAcceleratesAsItFades()
         {
             float Lift(float age) => BattlePreview.DamageLift(age) - BattlePreview.LaunchOffset(age);
