@@ -19,7 +19,9 @@ with zipfile.ZipFile(apk) as z:
     for name in classes:assert ('Lduo/'+name+';').encode() in dex
     assert '双屏项目免费开源，请勿付费购买'.encode() in dex
     assert b'github.com/BaruaBee/Pal3.Unity-Duo' in dex and b'BaruaBee' in dex
-    assert '0.99.13'.encode('utf-16le') in z.read('AndroidManifest.xml')
+    assert '0.99.15'.encode('utf-16le') in z.read('AndroidManifest.xml')
+    start=Path(__file__).with_name('Start.java').read_text(encoding='utf8')
+    assert 'VERSION="15"' in start
     panel=Path(__file__).with_name('Panel.java').read_text(encoding='utf8')
     skin=re.search(r'EXPLORATION_SKIN=(\d+)',panel)[1]
     assert f'assets/duoskin/{skin}.png' in z.namelist()
@@ -66,7 +68,10 @@ with zipfile.ZipFile(apk) as z:
     assert b'minitest' not in dex and b'MiniTest' not in own
     assert b'Java_duo_Game_tick' in own
     metadata=z.read(METADATA)
-    for symbol in ('_gameSettings','get_GameSpeed','get_timeScale','set_timeScale','_battleManager',
+    for symbol in ('_gameSettings','get_GameSpeed','get_timeScale','set_timeScale','_battleManager','RecordSkillUse',
+                   'GetGrantCapacity','SetQuantity','GetCurrentAction','_playerActorActionController',
+                   'get_IsPerformingScriptAction','get_HasScriptedMovement','_overwrittenMoveSpeed',
+                   'ChangeMoveSpeed','ResetMoveSpeed','ActiveFieldEffects','FieldExperienceBoostRemaining',
                    '_selectionOwner','_cameraTransform','_miniGameHost','_saveManager',
                    '_playerActorMovementController','RecoverStuckPlayer','get_AllowMazeSaving','get_AlwaysEnableJusticeBook','TrySaveGlobalSettings',
                    'get_IsTurnBasedCombatEnabled','get_IsLoadingScene','get_IsOverworldSuspendedForBattle',

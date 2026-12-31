@@ -20,7 +20,7 @@ from resources import FILTERS, identify, CUBE, COMPAT, encode
 ROOT = Path(getattr(sys,'_MEIPASS',Path(sys.modules['sealed'].__file__).parent))/'runtime'
 HOME = Path(os.environ.get('LOCALAPPDATA',Path.home()))/'Pal3DuoBuilder'
 MAX_PLAYER_BYTES = 256*MB
-VERSIONS = {'PAL3':'17','PAL3A':'13'}
+VERSIONS = {'PAL3':'19','PAL3A':'15'}
 UPSTREAM = 'https://github.com/0x7c13/Pal3.Unity/releases/download/v0.99/'
 RELEASE = 'https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.99'
 
@@ -71,7 +71,7 @@ def player_file(edition,manual,expected,work,progress,check):
         src=work/'download.zip'
         url=UPSTREAM+stem+'.zip'
         try:
-            req=urllib.request.Request(url,headers={'User-Agent':'Pal3DuoBuilder/1.7'})
+            req=urllib.request.Request(url,headers={'User-Agent':'Pal3DuoBuilder/1.7.1'})
             with urllib.request.urlopen(req,timeout=30) as response,src.open('xb') as out:
                 if not response.url.startswith('https://'):
                     raise ValueError('下载地址异常')

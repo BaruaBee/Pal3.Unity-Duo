@@ -212,7 +212,8 @@ static void party(S& out,P game,P progress,P team,int flags,bool combat){
     }
 }
 static unordered_map<S,bool> rewarded;
-static unordered_map<S,int> uses;
+#include "SkillPractice.h"
+static SkillPractice practice;
 #include "BattleTempo.h"
 static void battle(S& out,P bm,P session,int flags){
     P list=field(session,"_actors");Array a(field(list,"_items"));
@@ -242,16 +243,10 @@ static void battle(S& out,P bm,P session,int flags){
         id=val(field(actor,"Definition"),"<Identity>k__BackingField",id);
         if(id<0||id>4||val(init,"Side",-1)!=0)continue;
         Array maxes(field(actor,"Attributes"));
-        if(flags&0x400000){
+        if(flags&SkillPractice::flag){
             P skills=field(actor,"Skills");Array all(field(skills,"_items"));
-            for(int k=0;k<min(all.n,val(skills,"_size"));k++){
-                P skill=all.at(k);int count=val(skill,"Uses");
-                S key=to_string(id)+":"+to_string(val(skill,"Id"));
-                if(uses.count(key)&&count>uses[key]&&count<10000){
-                    count+=4*(count-uses[key]);put(skill,"Uses",count);
-                }
-                uses[key]=count;
-            }
+            for(int k=0;k<min(all.n,val(skills,"_size"));k++)
+                practice.sample(id,actor,all.at(k));
         }
         const char* key[]={"Hp","Sp","Mp"};
         if(alive)for(int j=0;j<3;j++)if((flags&(1<<j))&&maxes.integer(j)>0)put(actor,key[j],maxes.integer(j));
@@ -410,35 +405,15 @@ static void mapData(S& out,P game,P scene,P player,int flags,bool refresh){
         point(script,int((-20*real(v,"x")-ox)/12),int((20*real(v,"z")-oy)/12),"交谈");
     });
 }
-static int previousState=-1,speedUsed=0;
-static void travel(P game,P progress,int flags,bool active){
-    P actor=field(field(game,"_playerGamePlayManager"),"_playerActor");
-    int speed=active?((flags>>12)&3):0;
-    int amount[]={0,15,20,30};
-    if(actor&&(speedUsed||speed)){
-        int mode=1;P current=one(actor,"GetMovementSpeed",mode);
-        float v=current?*static_cast<float*>(object_unbox(current)):0;
-        if(speedUsed&&v==amount[speedUsed]&&speedUsed!=speed)call(actor,"ResetMoveSpeed");
-        if(speed&&(!speedUsed||v!=amount[speed])&&(!field(actor,"_overwrittenMoveSpeed")))one(actor,"ChangeMoveSpeed",amount[speed]);
-        speedUsed=speed;
-    }
-    if(!active||!(flags&(16|32)))return;
-    P data=one(progress,"Get",0);if(!data)return;
-    float remaining=real(data,"FieldExperienceBoostRemaining");
-    int effects=val(data,"ActiveFieldEffects");
-    if(remaining>0&&effects==0)effects=16;
-    if(flags&16)effects|=3;
-    if(flags&32)effects|=16;
-    put(data,"ActiveFieldEffects",effects);put(data,"FieldExperienceBoostRemaining",max(remaining,1.5f));
-}
+static int previousState=-1;
+#include "FieldAssist.h"
 #include "MiniPanel.h"
 #include "Companion.h"
 static S poll(int page,int flags,int action,int id,int who,int slot){
     if(!init())return "W\t等待游戏引擎\n";
     P root=findField(class_get_parent(mainClass),"_instance"),game=nullptr;
     if(root)field_static_get_value(root,&game);
-    if(!game){tempo(nullptr,1);return "W\t等待主界面\n";}
-    if(action==-2){tempo(game,1);return {};}
+    if(!game){fieldAssist={};moveAssist={};practice.reset();tempo(nullptr,1);return "W\t等待主界面\n";}
     P gsm=field(game,"_gameStateManager"),player=field(game,"_playerActorManager");
     P inv=field(game,"_inventoryManager"),progress=field(game,"_playerProgressManager"),team=field(game,"_teamManager");
     P saves=field(game,"_saveManager"),bm=field(game,"_battleManager"),session=call(bm,"get_Session");
@@ -446,7 +421,13 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
     P scene=call(field(game,"_sceneManager"),"GetCurrentScene");
     int state=num(call(gsm,"GetCurrentState"),-1);
     bool active=state==1&&scene&&inv&&progress&&team&&num(call(player,"IsPlayerInputEnabled"))&&num(call(player,"IsPlayerActorControlEnabled"))&&!session;
+    // Remove temporary effects before applying items, making a save or
+    // switching scenes. Reapply after the action against the resulting state.
+    if(!active||action!=0)fieldAssist.sync(progress,0);
+    moveAssist.sync(game,scene,active&&action!=-2?((flags>>12)&3):0);
+    if(action==-2){practice.reset();tempo(game,1);return {};}
     bool fighting=session&&state==4;
+    if(!fighting||!(flags&SkillPractice::flag))practice.reset();
     tempo(game,fighting?1+min(2,(flags>>20)&3):1);
     S out;
     if(!fighting&&duoMini(out,game,action,id,who,slot)){
@@ -490,10 +471,7 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
         if(active){
             bool member=who>=0&&who<=4&&num(one(team,"IsActorInTeam",who));
             if(action==1&&(member||who==-1)&&num(one(inv,"GetQuantity",id))>0){
-                int before=num(one(inv,"GetQuantity",id));
-                bool ok=use(progress,id,who);
-                if(ok&&(flags&64)&&num(one(inv,"GetQuantity",id))==before-1){int count=1;call(inv,"TryAdd",{&id,&count});}
-                result=ok?"已使用":"此物品或目标当前不可用";
+                result=useFromBag(progress,inv,id,who,(flags&64)!=0);
             }
             if(action==2&&member&&slot>=0&&slot<6)
                 result=num(call(progress,"TryEquip",{&who,&slot,&id}))?"已更换装备":"无法装备";
@@ -502,10 +480,7 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
                 if(saved<=0)result=saveFailure(game,saved)+"，操作已取消";
                 else{
                     result="已存入第 "+to_string(saved)+" 槽";
-                    if(action==4){
-                        put(inv,"_money",min(2000000000,val(inv,"_money"))+10000);
-                        result+="，金钱增加一万";
-                    }
+                    if(action==4)result+="，"+addMoney(inv);
                     if(action==5){
                         for(int a=0;a<5;a++)if(num(one(team,"IsActorInTeam",a)))for(int j=0;j<3;j++)call(progress,"RestoreAttribute",{&a,&j});
                         result+="，全队已恢复";
@@ -515,12 +490,8 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
             if(action==6)call(field(game,"_touchControlUIManager"),"OpenMenu");
             if(action==8){
                 catalog(inv);
-                int qty=3;
-                if(items.count(id)&&items[id].type!=6){
-                    int saved=save(saves);
-                    result=saved<=0?saveFailure(game,saved)+"，操作已取消":
-                        num(call(inv,"TryAdd",{&id,&qty}))?"已备份至 "+to_string(saved)+" 槽，获得 "+items[id].name+" ×3":"无法添加";
-                }
+                if(items.count(id)&&items[id].type!=6)
+                    result=grantFromBag(game,saves,inv,id,items[id].name);
             }
         }
         if(action!=6)row(out,"R",result);
@@ -533,9 +504,9 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
         P loc=call(scene,"GetSceneInfo");
         row(out,"L",str(field(loc,"CityName")));
     }
-    if(progress)travel(game,progress,flags,active);
+    if(active)fieldAssist.sync(progress,flags);
     if(fighting)battle(out,bm,session,flags);
-    else{rewarded.clear();uses.clear();}
+    else rewarded.clear();
     if(state==1&&scene&&page==0)mapData(out,game,scene,player,flags,previousState!=1||action==-1);
     else lastGrid.clear();
     if((page==1||page==2||page==3)&&progress&&team&&scene&&inv&&state==1){
@@ -544,7 +515,13 @@ static S poll(int page,int flags,int action,int id,int who,int slot){
     }
     if(page==4&&state==1&&inv&&scene){
         catalog(inv);
-        for(auto& [k,v]:items)if(v.type!=6&&!v.name.empty())row(out,"I",k,3,v.type,v.name,v.desc);
+        // Only stacks near a limit need an extra call into the inventory.
+        unordered_map<int,int> limited;
+        each(field(inv,"_items"),[&](int k,P count){
+            if(num(count)>=97)limited[k]=min(3,max(0,num(one(inv,"GetGrantCapacity",k))));
+        });
+        for(auto& [k,v]:items)if(v.type!=6&&!v.name.empty())
+            row(out,"I",k,limited.count(k)?limited[k]:3,v.type,v.name,v.desc);
     }
     previousState=state;return out;
 }

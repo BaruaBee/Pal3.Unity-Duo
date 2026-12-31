@@ -12,7 +12,7 @@ import android.net.Uri;
 import java.io.*;
 
 public final class Start extends Activity {
-    static final String VERSION="17";
+    static final String VERSION="19";
     Typeface kai;
     private TextView note, enter, permission;
     private boolean ready;

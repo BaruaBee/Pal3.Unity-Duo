@@ -1,6 +1,6 @@
 # 仙剑三外传 · 问情篇 · 双屏 / RP Duo Lite Plus 测试版 13
 
-双屏打包工具 v1.7 Beta 可自动识别 Steam 和方块单机版目录。**方块版《问情篇》尚未实测。** 方块版兼容模式仍需原版目录验证。
+双屏打包工具 v1.7.1 Beta 可自动识别 Steam 和方块单机版目录。**方块版《问情篇》尚未实测。** 方块版兼容模式仍需原版目录验证。
 
 [玩家使用说明](../Tools/DuoBuilder/使用说明.txt)包含离线打包和旧签名复用步骤。下文为源码构建说明。
 
@@ -39,7 +39,7 @@ cd Pal3Duo
 $game = 'E:/Games/PAL3A'
 $player = 'E:/LocalBuild/PAL3A_v0.99_Android.apk'
 $build = 'E:/LocalBuild/duo-pal3a'
-$apk = 'E:/LocalBuild/PAL3A-Duo-v13-arm64.apk'
+$apk = 'E:/LocalBuild/PAL3A-Duo-v15-arm64.apk'
 $sdk = $env:ANDROID_HOME
 
 ./PAL3A/Build.ps1 `
@@ -96,7 +96,7 @@ python ./PAL3A/verify.py $apk $game
 
 ## 适配说明
 
-- 基于上游 PAL3A v0.99。应用版本名 0.99.13，versionCode 99013。构建目录需和本篇分开。更换播放器或游戏数据后完整构建，更新支线或表情规则后重新编译原生库。
+- 基于上游 PAL3A v0.99。应用版本名 0.99.15，versionCode 99015。构建目录需和本篇分开。更换播放器或游戏数据后完整构建，更新支线或表情规则后重新编译原生库。
 - Art.ps1 与 Atlas.cs 读取本机 UIArtist.plug、TGA 图集以及 7 张表情。pack.py 只收录指定目录的 CPK、snd 下的 WAV 和运行资源，不读 PC 存档。场景和声音等文件压缩存放，首次解包按 SHA-256 校验。
 - events.py 和 choices.py 解析 scene/sce.cpk 的 1,928 段脚本。主线收录 103 个脚本的 110 条阶段检查。支线收录 53 条判定，考虑队伍、物品、金钱和阶段。场景文件中有 83 个主线脚本、52 个支线脚本可找到直接引用。引用可能是未激活实体，脚本也会动态改绑，数字不代表任务总数。
 - 普通选项采用指令 65，表情采用 185。构建时按脚本、指令位置和左右顺序索引，分别按 0 起始和 1 起始跟踪分支。只展示直接好感增量，不推断后续任务奖励。自动剧情、从地图上先唤醒哪位同伴等没有点击框的情况，参见攻略。

@@ -15,7 +15,7 @@ import winreg
 import builder
 from resources import detect
 
-TITLE='仙剑三 · 双屏打包工具 v1.7 Beta'
+TITLE='仙剑三 · 双屏打包工具 v1.7.1 Beta'
 INK='#163f40'
 JADE='#12665c'
 MUTED='#526966'

@@ -85,7 +85,7 @@ public final class Game extends com.unity3d.player.UnityPlayerActivity implement
                     ui.post(()->{
                         if(gen!=generation||panel==null)return;
                         try{panel.update(data);}catch(Exception e){Log.w("PalDuo","snapshot",e);panel.alert("状态同步失败");}
-                        if(gen==generation)unity.postDelayed(this,panel.mini.kind!=0?44:panel.hint!=null?42:panel.combat?150:request==0?(panel.cameraUp?48:95):240);
+                        if(gen==generation)unity.postDelayed(this,panel.mini.kind!=0?44:panel.hint!=null?42:panel.combat?150:(flags&12288)!=0&&request!=4?48:request==0?(panel.cameraUp?48:95):240);
                     });
                 }
             },450);

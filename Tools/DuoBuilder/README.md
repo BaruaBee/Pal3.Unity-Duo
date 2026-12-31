@@ -19,12 +19,12 @@
 工作目录必须全新，位于仓库和游戏之外。
 
 ~~~powershell
-$w = 'D:\Build\Duo-1.7'
+$w = 'D:\Build\Duo-1.7.1'
 $t = 'Tools\DuoBuilder'
 python "$t\stage.py" --stage "$w\runtime" --pal3 "$env:PAL3" --pal3a "$env:PAL3A" --cube3 "$env:CUBE3" --build3 "$env:BUILD3" --build3a "$env:BUILD3A" --csc "$env:CSC"
 python -m PyInstaller --onedir --windowed --noupx --name Pal3DuoBuilder --paths $w --specpath $w --workpath "$w\freeze" --distpath "$w\dist" --hidden-import encodings.gbk "$t\app.py"
 Copy-Item -LiteralPath "$w\runtime" -Destination "$w\dist\Pal3DuoBuilder\_internal\runtime" -Recurse
-python "$t\release.py" $w "$w\Pal3DuoBuilder-v1.7-beta-win64.zip"
+python "$t\release.py" $w "$w\Pal3DuoBuilder-v1.7.1-beta-win64.zip"
 ~~~
 
 stage.py 只收集两份 ARM64 扩展、DEX、打包脚本、字库、指令定义和文件校验清单等白名单项目。
@@ -53,3 +53,21 @@ python Duo/verify.py "$apk" "$env:PAL3"
 
 检查错误版本、无效离线包、原版目录内输出、取消、同名目标及签名复用。
 工具 ZIP 只发布打包工具、源码、说明和许可。Release 另附两作的 ARM64 数据导入版。发布前分别运行 `python Duo/verify.py "$apk" --no-data` 和 `python PAL3A/verify.py "$apk" --no-data`，核验签名和对齐后生成 SHA-256 清单。不要上传个人整合包、原版游戏目录、存档或私钥。
+
+## 仙术熟练度回归测试
+
+在 Visual Studio 开发者命令提示符中，从临时构建目录运行以下命令。将 %SRC% 指向仓库根目录。两次测试分别覆盖正传和问情篇的计数上限，并检查快照刷新、连续施法、队员隔离和重新开启倍率。
+
+~~~bat
+cl /nologo /EHsc /std:c++17 "%SRC%\Tools\DuoBuilder\test_skill.cpp" /Fe:skill3.exe && skill3.exe
+cl /nologo /EHsc /std:c++17 /DDUO_PAL3A "%SRC%\Tools\DuoBuilder\test_skill.cpp" /Fe:skill3a.exe && skill3a.exe
+~~~
+
+## 下屏辅助回归测试
+
+同样在临时构建目录中分别编译以下两个程序。它们用模拟接口运行两作共用的 FieldAssist.h，覆盖开关切换、道具计时、步行和跑步、剧情速度、队员切换、药品库存与金钱上限。
+
+~~~bat
+cl /nologo /EHsc /std:c++17 /utf-8 "%SRC%\Tools\DuoBuilder\test_field.cpp" /Fe:field3.exe && field3.exe
+cl /nologo /EHsc /std:c++17 /utf-8 /DDUO_PAL3A "%SRC%\Tools\DuoBuilder\test_field.cpp" /Fe:field3a.exe && field3a.exe
+~~~

@@ -460,7 +460,7 @@ final class Panel extends View {
         String[] item=null;ArrayList<String[]> list=new ArrayList<>();
         for(String[] t:items){if(category==0||group(i(t,3))==category)list.add(t);if(i(t,1)==selected)item=t;}
         if(item!=null){detail(c,item);return;}
-        header(c,page()==4?"增添物品":"行囊",page()==4?"先备份，再增加 3 件":money+" 文");
+        header(c,page()==4?"增添物品":"行囊",page()==4?"先备份，每次最多 3 件":money+" 文");
         for(int j=0;j<4;j++){final int k=j;button(c,categories[j],16+j*194,70,186,56,category==j,()->{category=k;offset=selected=0;});}
         list.sort((a,b)->Integer.compare(i(a,1),i(b,1)));
         int pages=Math.max(1,(list.size()+9)/10);offset=Math.min(offset,pages-1);
@@ -472,9 +472,12 @@ final class Panel extends View {
             int kind=group(i(t,3));
             sprite(c,kind==1?526:kind==2?521:522,a-10,b+10,76,35,245);
             label(c,clip(t[4],10),a+59,b+27,22,INK,false);
-            label(c,"× "+t[2],a+328,b+27,21,GOLD,true);
+            label(c,page()==4&&i(t,2)==0?"已满":"× "+t[2],a+328,b+27,21,GOLD,true);
             hit(a,b,380,55,()->{
-                if(page()==4){question("备份后添加 "+clip(t[4],12)+" ×3？",()->cmd(8,i(t,1),0,0));return;}
+                if(page()==4){
+                    if(i(t,2)==0){alert("物品数量已达上限");return;}
+                    question("备份后添加 "+clip(t[4],12)+" ×"+t[2]+"？",()->cmd(8,i(t,1),0,0));return;
+                }
                 selected=i(t,1);slot=slotFor(i(t,3));preview();
             });
         }
