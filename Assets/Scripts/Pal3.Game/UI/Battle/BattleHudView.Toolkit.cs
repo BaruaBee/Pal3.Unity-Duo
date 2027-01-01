@@ -9,8 +9,6 @@ namespace Pal3.BattleEditor
     using System.Collections.Generic;
     using Battle;
     using Battle.Presentation;
-    using Core.Contract.Constants;
-    using Core.Contract.Enums;
     using Engine.Services;
     using Game.Data;
     using Game.UI.Field;
@@ -56,11 +54,15 @@ namespace Pal3.BattleEditor
         private Texture Portrait(BattleActorSnapshot actor)
         {
             int identity = BattleData.PlayerIdentity(actor.ActorId);
+            if (identity < 0)
+                return null;
+
             if (!_faces.TryGetValue(identity, out var face))
             {
-                if (ActorConstants.MainActorNameMap.TryGetValue((PlayerActorId)identity, out string name))
-                    face = ServiceLocator.GetExisting<GameResourceProvider>()?.GetActorAvatarTexture(name, name + "a")?.NativeObject as Texture;
-                if (face == null && identity is >= 0 and < 5)
+                // Use the combat form for portraits (e.g. red Long Kui), independent of the field model.
+                string name = actor.ActorId.ToString();
+                face = ServiceLocator.GetExisting<GameResourceProvider>()?.GetActorAvatarTexture(name, name + "a")?.NativeObject as Texture;
+                if (face == null)
                     face = SpriteTexture(_layout.StateFace(identity));
                 _faces[identity] = face;
             }
@@ -184,12 +186,12 @@ namespace Pal3.BattleEditor
         private static Rect Circle(Vector2 center, float radius) =>
             new(center.x - radius, center.y - radius, radius * 2, radius * 2);
 
-        private void Icon(string sprite, Rect rect, Color tint, Vector2 size = default)
+        private void Icon(string sprite, Rect rect, Color tint)
         {
             Texture2D texture = SpriteTexture(sprite);
             if (texture == null)
                 return;
-            _sheet.Art(rect, texture, tint, BattleHudCanvas.SpriteUv(texture, size == default ? rect.size : size));
+            _sheet.Art(rect, texture, tint, BattleHudCanvas.SpriteUv(texture, rect.size));
         }
 
         private float Entrance => MenuMotion.EaseOut((float)(BattleGui.TimeSeconds - _pageStart) / .18f);
