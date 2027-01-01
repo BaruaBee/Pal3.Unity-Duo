@@ -1,4 +1,4 @@
-// Shared by the two pinned v0.99 players. Never keep Unity objects between polls.
+// Shared by the two pinned v0.99.3 players. Never keep Unity objects between polls.
 #pragma once
 static P duoProp(P o,const char* getter,const char* backing){
     P x=field(o,backing);
@@ -127,7 +127,7 @@ static void duoSki(S& out,P session,P st,int id,bool force){
     }
     row(out,"MB",val(session,"_ballVisible")?pct(real(session,"_ballDistance")):-1,
         duoInt(st,"WarningVisible"),duoInt(st,"Success"),val(session,"_overflow"));
-    // Same six nodes as SkiSession v0.99. This is a course preview, not collision detection.
+    // Same six nodes as SkiSession v0.99.3. This is a course preview, not collision detection.
     int step=(n-6*260)/6;
     row(out,"MS",pct(progress),duoInt(st,"Seconds"),val(field(st,"_collected"),"_size"),
         pct(ds[300+step]),pct(ds[300+step*2]),pct(ds[300+step*3]),

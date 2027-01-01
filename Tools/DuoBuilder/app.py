@@ -15,7 +15,7 @@ import winreg
 import builder
 from resources import detect
 
-TITLE='仙剑三 · 双屏打包工具 v1.7.1 Beta'
+TITLE='仙剑三 · 双屏打包工具 v1.8 Beta'
 INK='#163f40'
 JADE='#12665c'
 MUTED='#526966'
@@ -168,7 +168,7 @@ class Window:
         self.label(row,title,10,INK,True).pack(side='left')
         def choose():
             if file:
-                path=filedialog.askopenfilename(title='选择 Pal3.Unity v0.99 播放器',filetypes=[('播放器','*.zip *.apk')])
+                path=filedialog.askopenfilename(title='选择 Pal3.Unity v0.99.3 播放器',filetypes=[('播放器','*.zip *.apk')])
             else:
                 path=filedialog.askdirectory(title=title,initialdir=var.get() or str(Path.home()),mustexist=var is not self.output)
             if path:
