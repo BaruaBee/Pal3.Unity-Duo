@@ -71,11 +71,12 @@ final class Panel extends View {
     }
     final HashSet<String> events=new HashSet<>();
     final ArrayList<String[]> chapters=new ArrayList<>();
-    final HashMap<String,String[]> choices=new HashMap<>();
+    final DialogueHints dialogue=new DialogueHints();
+    boolean dialogueActive;
     String[] hint;
     int ticket,shownTicket,downTicket,sentTicket,failedTicket,pressed=-1;
     long ignoreUntil;
-    boolean showEffects(){return (prefsBits&4)!=0&&(hint[1].equals("C")||hint[1].equals("F"));}
+    boolean showEffects(){return (prefsBits&4)!=0&&DialogueHints.effects(hint);}
     boolean touchChoices(){return (prefsBits&32)!=0;}
     boolean symbols(){return hint[1].equals("F")||hint[1].equals("E");}
     void answer(int token,int j){
@@ -97,7 +98,7 @@ final class Panel extends View {
             String line;
             while((line=src.readLine())!=null){
                 String[] cols=line.split("\t",-1);
-                if(filename.equals("choices"))choices.put(cols[0],cols);
+                if(filename.equals("choices")||filename.equals("dialogue"))dialogue.add(cols);
                 else if(guide&&cols.length==6)chapters.add(cols);
                 else if(!guide)events.add(line);
             }
@@ -110,7 +111,7 @@ final class Panel extends View {
     final Companion extra;
     Panel(Context ctx,Game g){
         super(ctx);game=g;mini=new MiniPanel(this);extra=new Companion(this);prefs=g.getSharedPreferences("duo",0);
-        loadTable("events",false);loadTable("guide",true);loadTable("choices",false);
+        loadTable("events",false);loadTable("guide",true);loadTable("choices",false);loadTable("dialogue",false);
         paint.setTypeface(Typeface.createFromAsset(g.getAssets(),"duoskin/kai.ttf"));
         imprint=new Imprint(paint.getTypeface());
         cameraUp=prefs.getBoolean("cameraUp",false);
@@ -140,6 +141,7 @@ final class Panel extends View {
         if(mini.accept(text)){extra.reset();return;}
         if(text==null||text.isEmpty())return;
         extra.begin();
+        dialogueActive=false;dialogue.special=null;
         hint=null;ticket=0;party.clear();items.clear();favors.clear();enemies.clear();
         for(String[] a:equipment)Arrays.fill(a,null);
         boolean mapped=false;int old=state;
@@ -175,12 +177,18 @@ final class Panel extends View {
                     }
                     terrain=Bitmap.createBitmap(pixels,mw,mh,Bitmap.Config.ARGB_8888);break;
                 case "J":failedTicket=i(r,1);sentTicket=0;break;
+                case "DH":
+                    dialogueActive=true;
+                    dialogue.event(r,(prefsBits&4)!=0);
+                    break;
+                case "HJ":
+                    dialogueActive=true;
+                    dialogue.status="未识别 "+r[1]+" · "+r[2];
+                    break;
                 case "H":
-                    String[] h=choices.get(r[1].toLowerCase(Locale.ROOT)+"."+r[2]+"."+r[3]);
-                    if(h!=null&&(touchChoices()||((prefsBits&4)!=0&&(h[1].equals("C")||h[1].equals("F"))))
-                       &&i(r,4)==(h.length-2)/2){
-                        hint=h;ticket=i(r,5);
-                    }
+                    dialogueActive=true;
+                    hint=dialogue.resolve(r,prefsBits);
+                    if(hint!=null){ticket=i(r,5);}
                     break;
                 case "O":story=i(r,1);markers.clear();exploration.loot.clear();break;
                 case "LO":case "AL":case "AC":case "AR":exploration.record(r);break;
@@ -358,6 +366,7 @@ final class Panel extends View {
         sprite(c,520,175,85,430,432,255);
         sprite(c,545,212,151,376,199,255);c.restore();
         tablet(c,137,396,526,75,false,13);
+        if(dialogue.special!=null&&(prefsBits&4)!=0)msg="本段剧情  ·  "+dialogue.special;
         label(c,msg,400,433,25,GOLD,true);
         if(state==0&&showImprint())imprint.draw(c,false);
     }
@@ -624,6 +633,7 @@ final class Panel extends View {
                     "检查并脱困仅在角色被困时移到附近可通行位置。",
                     "物品与宝箱只标记当前层，拾取或开箱后自动更新。"};
                 for(int j=0;j<lines.length;j++)label(c,lines[j],400,153+j*53,22,INK,true);
+                label(c,"最近提示  "+dialogue.status,400,344,18,JADE,true);
                 button(c,"收起说明",254,365,292,66,true,()->exploreHelp=false);
             }
         }else if(menu==2){

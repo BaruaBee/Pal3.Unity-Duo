@@ -263,6 +263,7 @@ static bool choose(P dm,int index){
 }
 // Only integers/keys survive between ticks. Each presentation of a question
 // gets its own ticket, including repeats of the same script offset.
+#include "DialogueHints.h"
 static S questionKey;
 static int ticket=0;
 static bool responding=false;
@@ -271,20 +272,17 @@ static void decision(S& out,P game,int request,int index,int expected){
     bool timed=val(dm,"_trackingReactionTime")!=0;
     P dlg=timed?field(dm,"_activeDialogue"):nullptr;
     P owner=timed?field(dlg,"Item1"):field(dm,"_selectionOwner");
-    if(!owner){questionKey.clear();responding=false;return;}
+    if(!owner){if(!timed)dialogueEvent(out,dm);questionKey.clear();responding=false;return;}
     P view=field(dm,"_view"),waiter=field(dm,"_selectionWaiter");
     int count=timed?0:num(call(view,"get_ChoiceCount"));
-    if(!timed&&(count<2||count>6))return;
-    S script=str(field(owner,"_scriptFile"));
-    P position=call(field(owner,"_scriptDataReader"),"get_Position");
-    if(script.size()!=7||sizeOf(cls(position))!=8)return;
-    int64_t pc=*static_cast<int64_t*>(object_unbox(position));
-    if(pc<=0||pc>10000000)return;
-    int sid=val(owner,"<ScriptId>k__BackingField");
+    if(!timed&&(count<2||count>6)){questionKey.clear();row(out,"HJ","count",count);return;}
+    S area;int sid,pc;
+    location(owner,area,sid,pc);
+    S labels=timed?"\t"+str(field(dm,"_pageText")):liveLabels(view,count);
     P identity=timed?field(dlg,"Item2"):waiter;
-    if(!identity)return;
+    if(!identity){questionKey.clear();row(out,"HJ","waiter",count);return;}
     int hash=num(call(identity,"GetHashCode"));
-    S key=script+"."+as(sid)+"."+as(int(pc))+"."+as(count)+"."+as(hash);
+    S key=area+"."+as(sid)+"."+as(pc)+"."+as(count)+"."+as(hash)+labels;
     if(key!=questionKey){
         questionKey=key;ticket=ticket>=2000000000?1:ticket+1;responding=false;
     }
@@ -313,7 +311,7 @@ static void decision(S& out,P game,int request,int index,int expected){
         if(!(clock&&num(call(clock,"get_IsPaused")))&&!val(dm,"_isSkipDialogueRequested"))
             put(dm,"_isSkipDialogueRequested",true);
     }
-    row(out,"H",script.substr(0,3),sid,int(pc),count,ticket,ms);
+    row(out,"H",area,sid,pc,count,ticket,ms,(timed?"T":"C")+labels);
 }
 static S sideName(P game,const S& city,int sid,int story,unsigned flower){
     auto var=[&](uint16_t key){return num(call(field(game,"_userVariableManager"),"Get",{&key}),-1);};

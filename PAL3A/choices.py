@@ -94,13 +94,28 @@ def side(area,sid,name,ops):
  assert 'var(' in expr,key
  return f'if(city=="{area}" && sid=={sid} && ({expr}))return "{name}";'
 
+# Dialogue-only scenes have no choices. Preview only the tail of the
+# already selected branch, stopping at transfers, jumps and previous awards.
+def dialogue_rows(area,sid,ops):
+ prefix=f'{area}.{sid}'
+ for j,(p,k,v,t) in enumerate(ops):
+  if k!=43 or prefix not in {'m07.2004','m07.2005','m20.3001','q10.3010','q10.3013'}:continue
+  actor,delta=v
+  if not delta:continue
+  effect='温慧 王蓬絮'.split()[actor-1]+f' {delta:+d}'
+  for _,code,_,offset in reversed(ops[:j]):
+   if code in (3,12,43,63,65,76,185):break
+   if code==62:yield f'{prefix}.{offset}\tstory\t{effect}'
+
 def generate(build):
+ dialogue=[]
  rows=[];rules=[];faces=[];count=0
  for f in sorted((build/'scenes/sce').glob('*.sce')):
   a=f.stem
   for i,s,b in scripts(f):
    count+=1
    l=list(parse(b))
+   dialogue.extend(dialogue_rows(a,i,l))
    for j,(p,k,v,t) in enumerate(l):
     if k not in (65,185):continue
     if k==65:
@@ -124,5 +139,8 @@ def generate(build):
  assert len({x.split('\t')[0] for x in rows})==len(rows)
  for file,data in [('choices.tsv',rows),('side.inc',rules),('symbols.inc',faces)]:
   (build/file).write_text('\n'.join(data)+'\n',encoding='utf8')
+
+ assert len({x.split('\t')[0] for x in dialogue})==len(dialogue)
+ (build/'dialogue.tsv').write_text('\n'.join(dialogue)+'\n',encoding='utf8')
 
 if __name__=='__main__':generate(Path(sys.argv[1]))

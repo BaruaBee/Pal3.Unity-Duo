@@ -1,6 +1,6 @@
 # 仙剑三 · 双屏 / RP Duo Lite Plus 测试版 17
 
-双屏打包工具 v1.8 Beta 可自动识别 Steam 和方块单机版目录。正传已建立 Steam 和方块单机版两套哈希清单。[玩家使用说明](../Tools/DuoBuilder/使用说明.txt)包含离线打包和旧签名复用步骤。下文为源码构建说明。
+双屏打包工具 v1.8.1 Beta 可自动识别 Steam 和方块单机版目录。正传已建立 Steam 和方块单机版两套哈希清单。[玩家使用说明](../Tools/DuoBuilder/使用说明.txt)包含离线打包和旧签名复用步骤。下文为源码构建说明。
 
 基于 [Pal3.Unity v0.99.3](https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.99.3) 的 Android ARM64 本地适配。独立应用 ID 为 `org.rpduo.pal3x`。上层 Unity 工程同步了显示文案修改。双屏功能通过本目录的构建入口打包。
 
@@ -35,7 +35,7 @@ cd Pal3Duo
 $game = 'E:/Games/PAL3'
 $player = 'E:/LocalBuild/PAL3_v0.99.3_Android.apk'
 $build = 'E:/LocalBuild/duo'
-$apk = 'E:/LocalBuild/PAL3-Duo-v20-arm64.apk'
+$apk = 'E:/LocalBuild/PAL3-Duo-v21-arm64.apk'
 $sdk = $env:ANDROID_HOME
 
 ./Duo/Build.ps1 `
@@ -59,7 +59,7 @@ python ./Duo/verify.py $apk $game
 - 在「更多 → 探索辅助」分别设置主线、支线、对话好感和下屏作答。轻触一行立即提交，滑出再松开可取消。点「等到超时」锁定下屏回应，再点可解除锁定。计时照常进行，手柄和上屏仍能作答。未识别时请通过上屏或手柄选择。该页还可切换游戏自身的「迷宫随时存档」并使用「检查并脱困」，点「展开说明」查看限制。
 - 长按下屏底栏约一秒保存当前下屏截图。图片位于应用外部文件目录的 `DuoScreens` 中。
 
-测试版 20 的版本号为 0.99.3.20，versionCode 为 99020。播放器、应用版本或原版数据变化后应重新生成 base.apk。修改原生代码或支线规则后应重新编译 libduo.so。默认完整构建即可，复用时请留意这两项限制。
+测试版 21 的版本号为 0.99.3.21，versionCode 为 99021。播放器、应用版本或原版数据变化后应重新生成 base.apk。修改原生代码或支线规则后应重新编译 libduo.so。默认完整构建即可，复用时请留意这两项限制。
 
 ## 设计
 
@@ -88,3 +88,7 @@ python ./Duo/verify.py $apk $game
 ## 数据导入版与下屏验证
 
 使用全新构建目录，给 Build.ps1 增加 -NoData，不复用内置数据版的 base.apk。开发机仍需自备原版目录以生成双屏界面与选择索引。使用 `python Duo/verify.py "$apk" --no-data` 检查。下屏「更多」可查看自动存档历史。「探索辅助」里可分别打开物品与宝箱标记。两种安装包的存档和签名要求相同。
+
+## 对话兼容性
+
+下屏的「更多 → 探索辅助 → 展开说明」显示当前会话的最近一条提示记录。精确定位失败时，普通选项必须整组文字和顺序唯一匹配。限时回应与表情还需限定场景和脚本。对话中的特殊好感分支只作提示，不提供额外操作。测试命令见 [打包工具开发说明](../Tools/DuoBuilder/README.md)。

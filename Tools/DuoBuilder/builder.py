@@ -20,7 +20,7 @@ from resources import FILTERS, identify, CUBE, COMPAT, encode
 ROOT = Path(getattr(sys,'_MEIPASS',Path(sys.modules['sealed'].__file__).parent))/'runtime'
 HOME = Path(os.environ.get('LOCALAPPDATA',Path.home()))/'Pal3DuoBuilder'
 MAX_PLAYER_BYTES = 256*MB
-VERSIONS = {'PAL3':'20','PAL3A':'16'}
+VERSIONS = {'PAL3':'21','PAL3A':'17'}
 UPSTREAM = 'https://github.com/0x7c13/Pal3.Unity/releases/download/v0.99.3/'
 RELEASE = 'https://github.com/0x7c13/Pal3.Unity/releases/tag/v0.99.3'
 
@@ -71,7 +71,7 @@ def player_file(edition,manual,expected,work,progress,check):
         src=work/'download.zip'
         url=UPSTREAM+stem+'.zip'
         try:
-            req=urllib.request.Request(url,headers={'User-Agent':'Pal3DuoBuilder/1.8'})
+            req=urllib.request.Request(url,headers={'User-Agent':'Pal3DuoBuilder/1.8.1'})
             with urllib.request.urlopen(req,timeout=30) as response,src.open('xb') as out:
                 if not response.url.startswith('https://'):
                     raise ValueError('下载地址异常')
@@ -152,7 +152,7 @@ def assemble(target,edition,game,player,tools,work,manifest,items,ids,progress,c
         put('assets/OFL-WenKai.txt',(ROOT/'OFL-WenKai.txt').read_bytes())
         put('classes2.dex',(src/'classes.dex').read_bytes())
         put('lib/arm64-v8a/libduo.so',(src/'libduo.so').read_bytes())
-        for name in ('choices.tsv','events.tsv','guide.tsv'):
+        for name in ('choices.tsv','dialogue.tsv','events.tsv','guide.tsv'):
             put('assets/duoskin/'+name,((src if name=='guide.tsv' else work)/name).read_bytes())
         for idx in ids:
             put('assets/duoskin/'+idx+'.png',(work/'skin'/(idx+'.png')).read_bytes())

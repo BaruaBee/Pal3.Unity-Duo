@@ -265,26 +265,16 @@ static bool choose(P dm,int index){
 }
 // Only integers/keys survive between ticks. Each presentation of a question
 // gets its own ticket, including repeats of the same script offset.
+#include "DialogueHints.h"
 static S questionKey;
 static int ticket=0;
 static bool isSymbol(const S& area,int sid,int pc){
     #include "symbols.inc"
     return false;
 }
-static bool location(P owner,S& area,int& sid,int& pc){
-    S script=str(field(owner,"_scriptFile"));
-    P position=call(field(owner,"_scriptDataReader"),"get_Position");
-    if(script.size()<7||sizeOf(cls(position))!=8)return false;
-    int64_t offset=*static_cast<int64_t*>(object_unbox(position));
-    if(offset<=0||offset>10000000)return false;
-    area=script.substr(script.size()-7,3);
-    for(char& c:area)if(c>='A'&&c<='Z')c+='a'-'A';
-    sid=val(owner,"<ScriptId>k__BackingField");pc=int(offset);
-    return true;
-}
 // Only respond to the current screen's two native buttons, with a unique
 // matching PAL3A command 185 still waiting in the script manager.
-static bool symbols(P game,P screen,P& target,S& area,int& sid,int& pc){
+static bool symbols(P game,P screen,P& target,S& area,int& sid,int& pc,S& labels){
     if(!num(call(screen,"get_CanAcceptInput"))||
        str(call(field(screen,"_owner"),"get_name"))!="请选择你的回应")return false;
     // Both cards share the same ShowChoices closure as the primary action.
@@ -295,8 +285,11 @@ static bool symbols(P game,P screen,P& target,S& area,int& sid,int& pc){
     Array runners(field(list,"_items"));int found=0;
     for(int i=0;i<min(runners.n,val(list,"_size"));i++){
         S region;int id,pos;
-        if(location(runners.at(i),region,id,pos)&&isSymbol(region,id,pos)){
-            area=region;sid=id;pc=pos;found++;
+        P runner=runners.at(i);
+        if(!location(runner,region,id,pos))continue;
+        S pair=symbolLabels(runner,pos);
+        if(isSymbol(region,id,pos)||!pair.empty()){
+            area=region;sid=id;pc=pos;labels=pair;found++;
         }
     }
     return found==1;
@@ -307,14 +300,21 @@ static void decision(S& out,P game,int request,int index,int expected){
     int count=num(call(view,"get_ChoiceCount")),sid=0,pc=0;S area;
     P target=nullptr,host=field(game,"_miniGameHost");
     P screen=owner?nullptr:call(host,"get_Current");
+    S labels;
     if(owner){
-        if(count<2||count>10||!location(owner,area,sid,pc)||!waiter){questionKey.clear();return;}
+        if(count<2||count>10||!waiter){questionKey.clear();row(out,"HJ",waiter?"count":"waiter",count);return;}
+        location(owner,area,sid,pc);
+        labels=liveLabels(view,count);
     }else{
-        if(!screen||!symbols(game,screen,target,area,sid,pc)){questionKey.clear();return;}
+        if(!screen){dialogueEvent(out,dm);questionKey.clear();return;}
+        if(!symbols(game,screen,target,area,sid,pc,labels)){
+            if(str(call(field(screen,"_owner"),"get_name"))=="请选择你的回应")row(out,"HJ","symbol",0);
+            questionKey.clear();return;
+        }
         count=2;
     }
     int hash=num(call(screen?screen:waiter,"GetHashCode"));
-    S key=area+"."+as(sid)+"."+as(pc)+"."+as(count)+"."+as(hash);
+    S key=area+"."+as(sid)+"."+as(pc)+"."+as(count)+"."+as(hash)+labels;
     if(key!=questionKey){
         questionKey=key;ticket=ticket>=2000000000?1:ticket+1;
     }
@@ -325,7 +325,7 @@ static void decision(S& out,P game,int request,int index,int expected){
         }else if(choose(dm,index)){questionKey.clear();return;}
         row(out,"J",ticket);
     }
-    row(out,"H",area,sid,pc,count,ticket);
+    row(out,"H",area,sid,pc,count,ticket,0,(screen?"F":"C")+labels);
 }
 static S sideName(P game,const S& city,int sid,int story){
     auto var=[&](uint16_t key){return num(call(field(game,"_userVariableManager"),"Get",{&key}),-1);};

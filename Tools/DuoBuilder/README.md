@@ -19,12 +19,12 @@
 工作目录必须全新，位于仓库和游戏之外。
 
 ~~~powershell
-$w = 'D:\Build\Duo-1.8'
+$w = 'D:\Build\Duo-1.8.1'
 $t = 'Tools\DuoBuilder'
 python "$t\stage.py" --stage "$w\runtime" --pal3 "$env:PAL3" --pal3a "$env:PAL3A" --cube3 "$env:CUBE3" --build3 "$env:BUILD3" --build3a "$env:BUILD3A" --csc "$env:CSC"
 python -m PyInstaller --onedir --windowed --noupx --name Pal3DuoBuilder --paths $w --specpath $w --workpath "$w\freeze" --distpath "$w\dist" --hidden-import encodings.gbk "$t\app.py"
 Copy-Item -LiteralPath "$w\runtime" -Destination "$w\dist\Pal3DuoBuilder\_internal\runtime" -Recurse
-python "$t\release.py" $w "$w\Pal3DuoBuilder-v1.8-beta-win64.zip"
+python "$t\release.py" $w "$w\Pal3DuoBuilder-v1.8.1-beta-win64.zip"
 ~~~
 
 stage.py 只收集两份 ARM64 扩展、DEX、打包脚本、字库、指令定义和文件校验清单等白名单项目。
@@ -70,4 +70,13 @@ cl /nologo /EHsc /std:c++17 /DDUO_PAL3A "%SRC%\Tools\DuoBuilder\test_skill.cpp" 
 ~~~bat
 cl /nologo /EHsc /std:c++17 /utf-8 "%SRC%\Tools\DuoBuilder\test_field.cpp" /Fe:field3.exe && field3.exe
 cl /nologo /EHsc /std:c++17 /utf-8 /DDUO_PAL3A "%SRC%\Tools\DuoBuilder\test_field.cpp" /Fe:field3a.exe && field3a.exe
+~~~
+
+## 对话回归测试
+
+在源码仓库根目录用 JDK 编译并读取两份待测 APK。测试覆盖位置偏移、选项重排、重复文字、预览开关和特殊剧情索引。
+
+~~~powershell
+javac -encoding UTF-8 -d "$w/check" DuoShared/DialogueHints.java Tools/DuoBuilder/TestDialogueHints.java
+java -cp "$w/check" duo.TestDialogueHints "$env:APK3" "$env:APK3A"
 ~~~

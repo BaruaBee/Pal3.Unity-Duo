@@ -15,13 +15,13 @@ with zipfile.ZipFile(apk) as z:
     assert 'org.rpduo.pal3ax'.encode('utf-16le') in z.read('AndroidManifest.xml')
     check_display_text(z.read(METADATA))
     dex=z.read('classes2.dex')
-    classes=['Start','Game','Panel','MiniPanel','Companion','Imprint','InstalledData','Exploration']
+    classes=['Start','Game','Panel','MiniPanel','Companion','Imprint','InstalledData','Exploration','DialogueHints']
     for name in classes:assert ('Lduo/'+name+';').encode() in dex
     assert '双屏项目免费开源，请勿付费购买'.encode() in dex
     assert b'github.com/BaruaBee/Pal3.Unity-Duo' in dex and b'BaruaBee' in dex
-    assert '0.99.3.16'.encode('utf-16le') in z.read('AndroidManifest.xml')
+    assert '0.99.3.17'.encode('utf-16le') in z.read('AndroidManifest.xml')
     start=Path(__file__).with_name('Start.java').read_text(encoding='utf8')
-    assert 'VERSION="16"' in start
+    assert 'VERSION="17"' in start
     panel=Path(__file__).with_name('Panel.java').read_text(encoding='utf8')
     skin=re.search(r'EXPLORATION_SKIN=(\d+)',panel)[1]
     assert f'assets/duoskin/{skin}.png' in z.namelist()
@@ -49,6 +49,10 @@ with zipfile.ZipFile(apk) as z:
     assert hints['q01.3001.3877']==['F','705','温慧 +5','702','无变化']
     assert hints['q07.1015.745'][2::2]==['无变化','王蓬絮 +5']
     print('Checked 28 choice groups and 12 symbol pairs')
+    aux=[line.split('\t') for line in z.read('assets/duoskin/dialogue.tsv').decode().splitlines()]
+    assert len({r[0] for r in aux})==len(aux) and all(len(r)==3 and r[2] for r in aux)
+    assert {r[0] for r in aux if r[1]=='timer'}=={k for k,v in hints.items() if v[0] in ('W','T')}
+    assert len({r[0].rsplit('.',1)[0] for r in aux if r[1]=='story'})==5
     guide=z.read('assets/duoskin/guide.tsv')
     assert guide==Path(__file__).with_name('guide.tsv').read_bytes()
     book=[s.split('\t') for s in guide.decode().splitlines()]
@@ -66,7 +70,7 @@ with zipfile.ZipFile(apk) as z:
     lib=z.read('lib/arm64-v8a/libil2cpp.so')
     # Catch stale -ReuseData builds even if the expected method names still exist.
     assert hashlib.sha256(lib).hexdigest()=='cf1f41d2ca31dab32b6f54ada9e01b271164a483a536a7a4a1d935882202710e', 'Expected PAL3A v0.99.3'
-    assert 'Pal3.Unity v0.99.3 · 柒才    /    RP Duo Lite Plus    ·    测试版 16'.encode() in dex
+    assert 'Pal3.Unity v0.99.3 · 柒才    /    RP Duo Lite Plus    ·    测试版 17'.encode() in dex
     own=z.read('lib/arm64-v8a/libduo.so')
     assert b'minitest' not in dex and b'MiniTest' not in own
     assert b'Java_duo_Game_tick' in own

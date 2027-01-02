@@ -18,7 +18,7 @@ def manifest(b):
     names[names.index('com.Jackil.PAL3')]=PKG
     names[names.index('com.unity3d.player.UnityPlayerActivity')]='duo.Game'
     names.extend(['duo.Start','android.permission.SYSTEM_ALERT_WINDOW','仙剑三 · 双屏'])
-    names.append('0.99.3.20')
+    names.append('0.99.3.21')
     offsets=bytearray(); data=bytearray()
     for s in names:
         offsets+=pack('<I',len(data))
@@ -44,7 +44,7 @@ def manifest(b):
     for i,(kind,name,x) in enumerate(chunks):
         if kind==258 and name=='manifest':
             change(x,'versionName',n+3)
-            struct.pack_into('<I',x,attr(x,'versionCode')+16,99020)
+            struct.pack_into('<I',x,attr(x,'versionCode')+16,99021)
         if kind==258 and name=='application':change(x,'label',n+2)
         if i==start:
             launch=x.copy();change(launch,'name',n)
@@ -152,13 +152,14 @@ if __name__=='__main__':
     else:
         with zipfile.ZipFile(build/'base.apk') as base:
             check_display_text(base.read(METADATA))
-            if '0.99.3.20'.encode('utf-16le') not in base.read('AndroidManifest.xml'):
+            if '0.99.3.21'.encode('utf-16le') not in base.read('AndroidManifest.xml'):
                 raise ValueError('Stale version. Rebuild without -ReuseData.')
         shutil.copyfile(build/'base.apk',build/'raw.apk')
         with zipfile.ZipFile(build/'raw.apk','a',allowZip64=False) as z:
             z.write(build/'dex/classes.dex','classes2.dex')
             z.write(build/'libduo.so','lib/arm64-v8a/libduo.so')
             z.write(build/'choices.tsv','assets/duoskin/choices.tsv')
+            z.write(build/'dialogue.tsv','assets/duoskin/dialogue.tsv')
             z.write(build/'events.tsv','assets/duoskin/events.tsv')
             z.write(Path(__file__).with_name('guide.tsv'),'assets/duoskin/guide.tsv')
             for p in sorted((build/'skin').glob('*.png')):

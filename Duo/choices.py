@@ -114,13 +114,30 @@ def side(a,i,s,l):
  if (a,i)==('q12',1302):expr='var(32798)<5'
  return f'if(city=="{a}" && sid=={i} && ({expr}))return "{name}";'
 
+# Dialogue-only scenes have no choices. Preview only the tail of the
+# already selected branch, stopping at transfers, jumps and previous awards.
+def dialogue_rows(area,sid,ops):
+ prefix=f'{area}.{sid}'
+ for j,(p,k,v,t) in enumerate(ops):
+  if k==76:
+   yield f'{prefix}.{t}\ttimer\t{v[0].strip()}'
+  if k!=43 or prefix not in {'q01.1015','q06.1204','q16.105','q16.124','q16.1303'}:continue
+  actor,delta=v
+  if not delta:continue
+  effect='雪见 龙葵 紫萱 长卿 花楹'.split()[actor-1]+f' {delta:+d}'
+  for _,code,_,offset in reversed(ops[:j]):
+   if code in (3,12,43,63,65,76,185):break
+   if code==62:yield f'{prefix}.{offset}\tstory\t{effect}'
+
 def generate(build):
+ dialogue=[]
  rows=[];rules=[]
  for f in sorted((build/'scenes').glob('*/*.sce')):
   a=f.stem
   if a!=f.parent.name or a.startswith('t'):continue
   for i,s,b in scripts(f):
    l=list(parse(b))
+   dialogue.extend(dialogue_rows(a,i,l))
    if any(k==43 for p,k,v,t in l):rows.extend(hints(a,i,l))
    # Include non-favor decisions too. Empty effect slots suppress the stat line.
    for p,k,v,t in l:
@@ -138,5 +155,8 @@ def generate(build):
  assert len({x.split('\t')[0] for x in rows})==len(rows)
  (build/'choices.tsv').write_text('\n'.join(rows)+'\n',encoding='utf8')
  (build/'side.inc').write_text('\n'.join(rules)+'\n',encoding='utf8')
+
+ assert len({x.split('\t')[0] for x in dialogue})==len(dialogue)
+ (build/'dialogue.tsv').write_text('\n'.join(dialogue)+'\n',encoding='utf8')
 
 if __name__=='__main__':generate(Path(sys.argv[1]))
