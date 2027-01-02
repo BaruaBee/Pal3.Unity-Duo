@@ -1,4 +1,4 @@
-# 仙剑三 · 双屏 / RP Duo Lite Plus 测试版 17
+# 仙剑三 · 双屏 / RP Duo Lite Plus 测试版 21
 
 双屏打包工具 v1.8.1 Beta 可自动识别 Steam 和方块单机版目录。正传已建立 Steam 和方块单机版两套哈希清单。[玩家使用说明](../Tools/DuoBuilder/使用说明.txt)包含离线打包和旧签名复用步骤。下文为源码构建说明。
 
