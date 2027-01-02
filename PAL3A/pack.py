@@ -2,7 +2,7 @@
 from pathlib import Path
 import hashlib,struct,sys,zipfile,shutil
 from struct import pack,unpack_from
-BASE='b5dae2031778a93ad79b6cca65c9024343141102b49c9daab707c77f5a44717f'
+BASE='971b035871d70c85417d95e2374d83afd42ffe19c13f49c7b02b5f28eacb4c55'
 PKG='org.rpduo.pal3ax'
 def u(b,i):return unpack_from('<I',b,i)[0]
 def manifest(b):
@@ -18,7 +18,7 @@ def manifest(b):
     names[names.index('com.Jackil.PAL3A')]=PKG
     names[names.index('com.unity3d.player.UnityPlayerActivity')]='duo.Game'
     names.extend(['duo.Start','android.permission.SYSTEM_ALERT_WINDOW','问情篇 · 双屏'])
-    names.append('0.99.3.17')
+    names.append('0.99.4.18')
     offsets=bytearray(); data=bytearray()
     for s in names:
         offsets+=pack('<I',len(data))
@@ -44,7 +44,7 @@ def manifest(b):
     for i,(kind,name,x) in enumerate(chunks):
         if kind==258 and name=='manifest':
             change(x,'versionName',n+3)
-            struct.pack_into('<I',x,attr(x,'versionCode')+16,99017)
+            struct.pack_into('<I',x,attr(x,'versionCode')+16,99018)
         if kind==258 and name=='application':change(x,'label',n+2)
         if i==start:
             launch=x.copy();change(launch,'name',n)
@@ -154,7 +154,7 @@ if __name__=='__main__':
     else:
         with zipfile.ZipFile(build/'base.apk') as base:
             check_display_text(base.read(METADATA))
-            if '0.99.3.17'.encode('utf-16le') not in base.read('AndroidManifest.xml'):
+            if '0.99.4.18'.encode('utf-16le') not in base.read('AndroidManifest.xml'):
                 raise ValueError('Stale version. Rebuild without -ReuseData.')
         shutil.copyfile(build/'base.apk',build/'raw.apk')
         with zipfile.ZipFile(build/'raw.apk','a',allowZip64=False) as z:

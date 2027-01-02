@@ -1,4 +1,4 @@
-// Pinned to Pal3.Unity v0.99.3 Android arm64. Runs only on the UnityMain looper.
+// Pinned to Pal3.Unity v0.99.4 Android arm64. Runs only on the UnityMain looper.
 // Use exported IL2CPP reflection APIs. No hooks, instruction patches or object addresses.
 #include <jni.h>
 #include <dlfcn.h>
@@ -159,7 +159,7 @@ static bool setMazeSaving(P settings,int wanted){
     float speed=*static_cast<float*>(object_unbox(sv));
     bool allow=wanted!=0;
     P error=nullptr,invokeError=nullptr;
-    // v0.99.3 saves the Justice Book preference alongside the maze toggle.
+    // v0.99.4 saves the Justice Book preference alongside the maze toggle.
     P currentBook=call(settings,"get_AlwaysEnableJusticeBook");
     if(!currentBook)return false;
     bool book=num(currentBook)!=0;

@@ -15,7 +15,7 @@ import winreg
 import builder
 from resources import detect
 
-TITLE='仙剑三 · 双屏打包工具 v1.8.1 Beta'
+TITLE='仙剑三 · 双屏打包工具 v1.9 Beta'
 INK='#163f40'
 JADE='#12665c'
 MUTED='#526966'
@@ -140,7 +140,7 @@ class Window:
                         darkcolor=JADE,borderwidth=0,thickness=7)
         self.bar=ttk.Progressbar(self.status,style='J.Horizontal.TProgressbar',maximum=100)
         self.bar.pack(fill='x',padx=16)
-        self.detail=self.label(self.status,'首次使用会从 GitHub 下载约 200 MB 的播放器，也可选择离线 ZIP。',9,MUTED)
+        self.detail=self.label(self.status,'首次使用会从 GitHub 下载约 245 MB 的播放器，也可选择离线 ZIP。',9,MUTED)
         self.detail.pack(anchor='w',padx=16,pady=(8,13))
         bottom=tk.Frame(panel,bg=PAPER)
         bottom.pack(fill='x')
@@ -168,7 +168,7 @@ class Window:
         self.label(row,title,10,INK,True).pack(side='left')
         def choose():
             if file:
-                path=filedialog.askopenfilename(title='选择 Pal3.Unity v0.99.3 播放器',filetypes=[('播放器','*.zip *.apk')])
+                path=filedialog.askopenfilename(title='选择 Pal3.Unity v0.99.4 播放器',filetypes=[('播放器','*.zip *.apk')])
             else:
                 path=filedialog.askdirectory(title=title,initialdir=var.get() or str(Path.home()),mustexist=var is not self.output)
             if path:
@@ -219,7 +219,7 @@ class Window:
     def backup(self):
         folder=self.keys.get() or str(builder.HOME/'keys'/self.edition.get())
         messagebox.showinfo('本地签名','默认首次打包会生成个人密钥。要覆盖安装，请一直使用同一套签名。换电脑时请私下备份整个目录，勿公开分享。\n\n'+folder+
-            '\n\n以前用构建脚本打包过，可在签名设置中选择原来的构建目录。请先备份掌机存档。')
+            '\n\n以前用构建脚本打包过，可在签名设置中选择原来的构建目录。请先备份掌机存档。正传存档写入合击技记录后将升级为 v7，v0.99.3 无法读取。')
 
     def update(self,pct,phase,detail):
         self.bar['value']=pct

@@ -1,4 +1,4 @@
-// Pinned to Pal3.Unity v0.99.3 Android arm64. Runs only on the UnityMain looper.
+// Pinned to Pal3.Unity v0.99.4 Android arm64. Runs only on the UnityMain looper.
 // Use exported IL2CPP reflection APIs. No hooks, instruction patches or object addresses.
 #include <jni.h>
 #include <dlfcn.h>
@@ -158,7 +158,7 @@ static bool setMazeSaving(P settings,int wanted){
     float speed=*static_cast<float*>(object_unbox(sv));
     bool allow=wanted!=0;
     P error=nullptr,invokeError=nullptr;
-    // v0.99.3 saves the Justice Book preference alongside the maze toggle.
+    // v0.99.4 saves the Justice Book preference alongside the maze toggle.
     P currentBook=call(settings,"get_AlwaysEnableJusticeBook");
     if(!currentBook)return false;
     bool book=num(currentBook)!=0;
@@ -292,7 +292,7 @@ static void decision(S& out,P game,int request,int index,int expected){
         if(sizeOf(cls(elapsed))!=8)return;
         double seconds=*static_cast<double*>(object_unbox(elapsed));
         if(!(seconds>=0))return;
-        // v0.99.3 uses a variant-aware deadline, rounded to microseconds:
+        // v0.99.4 uses a variant-aware deadline, rounded to microseconds:
         // PAL3 accepts the exact 4.0s boundary, PAL3A expires at 4.0s.
         P expired=invoke(cls(dm),nullptr,"ReactionExpired",{&seconds});
         if((expired&&num(expired))||(!expired&&seconds>=4))return;
